@@ -21,6 +21,7 @@ permissions:
 env:
   GH_TOKEN: ${{ github.token }}
   GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+  PYTHONUNBUFFERED: "1"   # hiện log ngay, không bị đệm
 jobs:
   generate:
     runs-on: ubuntu-latest

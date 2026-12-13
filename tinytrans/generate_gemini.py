@@ -70,7 +70,13 @@ def ask(batch, model, key):
             parts = r.json()["candidates"][0]["content"]["parts"]
             txt = "".join(x.get("text", "") for x in parts if not x.get("thought"))
             txt = re.sub(r"^```(?:json)?|```$", "", txt.strip()).strip()
-            return json.loads(txt)
+            try:
+                # strict=False: cho phép ký tự điều khiển (xuống dòng/tab thô) nằm trong chuỗi — Gemini thỉnh thoảng trả vậy
+                return json.loads(txt, strict=False)
+            except json.JSONDecodeError as e:
+                print(f"[warn] JSON lỗi ({e}), thử lại {attempt + 1}/5", file=sys.stderr)
+                time.sleep(3)
+                continue
         if r.status_code == 429 and "per day" in r.text.lower():
             raise SystemExit("Hết quota ngày của Gemini — dừng, dữ liệu đã sinh vẫn được giữ.")
         if r.status_code == 404:
