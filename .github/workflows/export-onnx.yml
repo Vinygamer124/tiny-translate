@@ -33,7 +33,7 @@ jobs:
       - name: Phát hành
         run: |
           gh release create "model-v$VERSION" --title "Tiny-Translate $VERSION" --notes-file out/RELEASE.md \
-            out/tiny-translate-int8.zip out/tiny-translate-fp32.zip out/export_report.json
+            out/tiny-translate-int8.zip out/tiny-translate-fp32.zip out/tiny-translate-int8-nocache.zip out/export_report.json
       - uses: actions/upload-artifact@v4
         with:
           name: onnx-${{ env.VERSION }}

@@ -1,0 +1,60 @@
+name: 07 Translate samples
+on:
+  workflow_dispatch:
+    inputs:
+      file:
+        description: "File .txt trong repo (mỗi dòng: en>vi: câu — xem samples/pairs.txt)"
+        default: samples/pairs.txt
+      source:
+        description: Dịch bằng model nào
+        type: choice
+        options: [checkpoint, onnx]
+        default: checkpoint
+      variant:
+        description: (chỉ khi source=onnx) bản int8 hay fp32
+        type: choice
+        options: [int8, fp32]
+        default: int8
+      rows_per_page:
+        description: Số dòng mỗi ảnh PNG
+        default: "15"
+permissions:
+  contents: read
+env:
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  translate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11", cache: pip }
+      - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install -r requirements.txt playwright
+      - name: Font đa ngôn ngữ + Chromium để vẽ PNG
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji
+          playwright install --with-deps chromium
+      - name: Tải model
+        run: |
+          source scripts/release.sh
+          if [ "${{ inputs.source }}" = "checkpoint" ]; then
+            rel_pull data-clean data/clean --pattern 'spm.model'
+            rel_pull model-ckpt ckpt --pattern 'last.pt'
+          else
+            TAG=$(gh release list --limit 50 --json tagName -q '[.[]|select(.tagName|startswith("model-v"))][0].tagName')
+            [ -n "$TAG" ] || { echo "::error::Chưa có release model-v* — chạy 06 Export ONNX trước"; exit 1; }
+            gh release download "$TAG" --pattern "tiny-translate-${{ inputs.variant }}.zip" --dir dl --clobber
+            mkdir -p onnx_model && unzip -o dl/*.zip -d onnx_model
+          fi
+      - name: Dịch + vẽ PNG
+        run: |
+          python -m tinytrans.translate_file --input "${{ inputs.file }}" --source ${{ inputs.source }} \
+            --variant ${{ inputs.variant }} --rows-per-page ${{ inputs.rows_per_page }} --out translations
+          ls -la translations
+      - uses: actions/upload-artifact@v4
+        with:
+          name: translations
+          path: translations/

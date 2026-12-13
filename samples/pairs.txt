@@ -1,0 +1,31 @@
+# Mỗi dòng:  <nguồn>><đích>: <câu>            ví dụ  en>vi: Hello
+# Thêm bản tham chiếu để so sánh sau dấu " || ":  en>vi: Hello || Xin chào
+# Dịch sang cả 15 ngôn ngữ còn lại:               en>*: Hello
+# Dòng bắt đầu bằng # bị bỏ qua. Mã ngôn ngữ: en vi ja ko zh th id es pt fr de ru hi ar tr it
+
+en>vi: Where is the nearest bus stop? || Trạm xe buýt gần nhất ở đâu?
+en>vi: I'm so tired, I need a coffee.
+en>ja: Thank you very much. || どうもありがとうございます。
+en>ko: Nice to meet you.
+en>zh: I am very busy today. || 我今天很忙。
+en>fr: I would like a cup of coffee, please. || Je voudrais une tasse de café, s'il vous plaît.
+en>es: How much does this cost? || ¿Cuánto cuesta esto?
+en>de: I am hungry. || Ich habe Hunger.
+en>th: Thank you very much.
+en>ar: Where is the station?
+en>hi: I need water. || मुझे पानी चाहिए।
+vi>en: Hôm nay trời đẹp quá! || The weather is so nice today!
+ja>en: ありがとうございます || Thank you very much.
+ko>en: 안녕하세요, 만나서 반갑습니다. || Hello, nice to meet you.
+zh>en: 我今天很忙。 || I am very busy today.
+th>en: ขอบคุณมากครับ || Thank you very much.
+ar>en: أين المحطة؟ || Where is the station?
+ru>en: Как тебя зовут? || What is your name?
+tr>en: Bugün hava çok güzel. || The weather is very nice today.
+it>en: Dov'è il bagno? || Where is the bathroom?
+# Không qua tiếng Anh (hướng X->Y):
+de>vi: Ich habe Hunger. || Tôi đói.
+id>vi: Selamat pagi, apa kabar? || Chào buổi sáng, bạn khỏe không?
+ja>vi: ありがとうございます || Cảm ơn bạn
+# Kiểu caption video, dịch ra tất cả ngôn ngữ:
+en>*: POV: you finally understand the lesson 😭 #fyp

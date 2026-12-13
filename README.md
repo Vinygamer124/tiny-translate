@@ -19,6 +19,7 @@ Model dịch **siêu nhẹ, cố định 16 ngôn ngữ**, huấn luyện hoàn 
 
 ```
 01 collect-data → 02 clean-dataset → 04 train-model ⟲ (tự nối lượt) → 05 evaluate-model → 06 export-onnx
+                                                  └──── 07 translate-samples (PNG để xem bằng mắt, chạy lúc nào cũng được)
                          ↑
                   03 generate-data (Gemini, chạy khi muốn thêm dữ liệu)
 ```
@@ -38,6 +39,9 @@ Mọi trạng thái nằm trong **GitHub Releases** (không cần server): `data
 2. (Tuỳ chọn, nên làm) **03 Generate data** — có thể chạy nhiều lần, mỗi lần nối thêm; rồi chạy lại **02**.
 3. **04 Train model** → Run. Mỗi lượt ≤ ~5h20; tự dispatch lượt kế tiếp cho tới `total_steps`, rồi tự chạy **05 Evaluate**, đạt ngưỡng `min_chrf` thì tự chạy **06 Export ONNX**.
 4. Tải `tiny-translate-int8.zip` ở tab **Releases**.
+5. **07 Translate samples** (chạy được bất cứ lúc nào, kể cả khi mới train dở): dịch file `.txt` nhiều cặp ngôn ngữ rồi vẽ ảnh PNG để bạn đọc bằng mắt (tải ở mục *Artifacts* của lần chạy).
+   Sửa `samples/pairs.txt` hoặc thêm file mới trong repo; mỗi dòng `en>vi: câu`, thêm bản tham chiếu sau ` || `, hoặc `en>*: câu` để dịch ra cả 15 ngôn ngữ còn lại.
+   Chọn `source = checkpoint` (model PyTorch đang train) hoặc `onnx` (bản đã export).
 
 Muốn train lại từ đầu: chạy 04 với `reset = true`.
 
@@ -57,7 +61,8 @@ Quy trình (xem `tinytrans/infer_onnx.py`, ~30 dòng, dễ port sang Kotlin):
 2. `memory = encoder(src_ids = ids)`
 3. Lặp greedy: `logits = decoder(tgt_ids = [bos, ...], memory, src_ids)` → argmax (cấm `pad/unk/bos/<2xx>`) cho tới `eos`.
 
-Android: `onnxruntime-android` + SentencePiece (JNI hoặc cổng Kotlin). Bản đầu **chưa có KV-cache** (đủ nhanh với câu ngắn); thêm cache là bước tối ưu sau.
+Android: `onnxruntime-android` + SentencePiece (JNI hoặc cổng Kotlin). Bản export mặc định có **KV-cache**: `encoder_kv.onnx` (tính cross K/V một lần) + `decoder_kv.onnx` (mỗi bước chỉ xử lý 1 token, nhận/trả cache `past_k_i/past_v_i → new_k_i/new_v_i`; lượt đầu `past` có độ dài 0, `step` = vị trí token).
+`export_report.json` ghi `kv_cache_ok`, chrF so với PyTorch và ms/câu của cả hai kiểu. Nếu KV không đạt kiểm tra, zip chính tự dùng bản cũ; `tiny-translate-int8-nocache.zip` luôn có sẵn làm dự phòng.
 
 ## Lưu ý pháp lý
 
@@ -70,7 +75,8 @@ Android: `onnxruntime-android` + SentencePiece (JNI hoặc cổng Kotlin). Bản
 config/config.yml        siêu tham số (dữ liệu, model, train, Gemini)
 scripts/release.sh       dùng GitHub Releases làm kho lưu
 seeds/custom.txt         câu seed đúng miền của app
-tinytrans/               common · collect · clean · generate_gemini · model · train · evaluate · export_onnx · infer_onnx
+samples/pairs.txt        ví dụ file cho workflow 07
+tinytrans/               common · collect · clean · generate_gemini · model · train · evaluate · translate_file · export_onnx · infer_onnx
 ```
 
 Chưa kiểm thử end-to-end trên runner thật: lần chạy đầu hãy chạy từng workflow thủ công, xem log rồi mới bật chế độ tự nối.

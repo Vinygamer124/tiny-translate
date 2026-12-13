@@ -99,7 +99,7 @@ def main():
     random.seed(time.time())
     seeds = load_seeds(a.raw, a.custom, load_done(a.synth) if os.path.isdir(a.synth) else set())
     print(f"{len(seeds)} câu seed chưa dịch")
-    deadline, interval, written = time.time() + a.max_minutes * 60, 60.0 / rpm, 0
+    deadline, interval, written, fails = time.time() + a.max_minutes * 60, 60.0 / rpm, 0, 0
     with open(a.out, "w", encoding="utf-8") as f:
         for i in range(0, len(seeds), per):
             if time.time() > deadline or written >= a.max_rows:
@@ -114,11 +114,15 @@ def main():
                         f.write(json.dumps({"en": en, **{l: r[l].strip() for l in LANGS[1:]}},
                                            ensure_ascii=False) + "\n")
                         written += 1
-                f.flush()
+                f.flush(); fails = 0
             except SystemExit:
                 raise
             except Exception as e:
                 print("[warn] bỏ qua batch:", e, file=sys.stderr)
+                fails += 1
+                if fails >= 5:
+                    print("5 lỗi liên tiếp (thường là hết quota ngày) — dừng, giữ dữ liệu đã sinh.")
+                    break
             time.sleep(max(0, interval - (time.time() - t0)))
             if (i // per) % 20 == 0:
                 print(f"rows={written}")

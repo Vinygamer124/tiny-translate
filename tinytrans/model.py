@@ -106,6 +106,40 @@ class TinyTransformer(nn.Module):
             x = l(x, mem, smask, causal)
         return F.linear(self.dec_ln(x), self.emb.weight)
 
+    # ---------- giải mã từng bước với KV-cache (export ONNX / chạy trên điện thoại) ----------
+    # Không thêm tham số nào: checkpoint đang train dùng được nguyên vẹn.
+    def cross_kv(self, mem):
+        """K,V của cross-attention: chỉ tính 1 lần cho mỗi câu nguồn."""
+        B, S, _ = mem.shape
+        out = []
+        for l in self.dec:
+            a = l.cross
+            out.append((a.k(mem).view(B, S, a.h, a.dk).transpose(1, 2),
+                        a.v(mem).view(B, S, a.h, a.dk).transpose(1, 2)))
+        return out
+
+    def decode_step(self, tok, step, past, cross, smask):
+        """tok (B,1); step (1,) = vị trí token; past/cross: list (k,v) mỗi tầng decoder.
+        Trả về (logits (B,V), past mới)."""
+        B = tok.size(0)
+        x = self.emb(tok) * math.sqrt(self.d) + self.pe.index_select(0, step)[None]
+        new = []
+        for l, (pk, pv), (ck, cv) in zip(self.dec, past, cross):
+            a = l.self_att
+            h = l.ln1(x)
+            q = a.q(h).view(B, 1, a.h, a.dk).transpose(1, 2)
+            k = torch.cat([pk, a.k(h).view(B, 1, a.h, a.dk).transpose(1, 2)], 2)
+            v = torch.cat([pv, a.v(h).view(B, 1, a.h, a.dk).transpose(1, 2)], 2)
+            att = torch.softmax((q @ k.transpose(-1, -2)) / math.sqrt(a.dk), dim=-1)
+            x = x + a.o((att @ v).transpose(1, 2).reshape(B, 1, -1))
+            c = l.cross
+            q = c.q(l.ln2(x)).view(B, 1, c.h, c.dk).transpose(1, 2)
+            att = torch.softmax((q @ ck.transpose(-1, -2)) / math.sqrt(c.dk) + smask, dim=-1)
+            x = x + c.o((att @ cv).transpose(1, 2).reshape(B, 1, -1))
+            x = x + l.ff(l.ln3(x))
+            new.append((k, v))
+        return F.linear(self.dec_ln(x), self.emb.weight)[:, 0], new
+
     def forward(self, src, tgt_in):
         mem, smask = self.encode(src)
         return self.decode(tgt_in, mem, smask)
