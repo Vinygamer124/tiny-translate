@@ -44,8 +44,10 @@ train:
 # ============ GEMINI (generate-data) ============
 generate:
   model: gemini-3.5-flash-lite          # gemini-2.5-flash đã ngừng cho user mới (404)
-  rows_per_request: 8
+  rows_per_request: 5     # 5 câu x 15 ngôn ngữ mỗi lượt — nhỏ hơn thì ít timeout hơn (tăng lại 8 nếu ổn định)
   rpm: 10
+  thinking: minimal       # mức suy nghĩ của model (minimal/low/medium/high) hoặc 'off' để không gửi tham số
+  timeout: 180            # giây chờ mỗi lần gọi
 
 export:
   opset: 17

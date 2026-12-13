@@ -59,15 +59,31 @@ def load_seeds(raw, custom, done):
     return [s for s in seeds + pool if s not in done]
 
 
-def ask(batch, model, key):
+def ask(batch, model, key, thinking="minimal", timeout=180):
     langs = ", ".join(f"{l} ({NAMES[l]})" for l in LANGS[1:])
+    gen = {"responseMimeType": "application/json", "temperature": 0.2, "maxOutputTokens": 16384}
+    if thinking and thinking != "off":
+        # tắt/giảm "suy nghĩ" của model — dịch thuần không cần, mà bật thì chậm và dễ timeout
+        gen["thinkingConfig"] = {"thinkingLevel": thinking}
     body = {"contents": [{"parts": [{"text": PROMPT.format(
                 langs=langs, codes=", ".join(LANGS[1:]), items=json.dumps(batch, ensure_ascii=False))}]}],
-            "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2}}
+            "generationConfig": gen}
     for attempt in range(5):
-        r = requests.post(API.format(model=model), params={"key": key}, json=body, timeout=120)
+        t0 = time.time()
+        try:
+            r = requests.post(API.format(model=model), params={"key": key}, json=body, timeout=timeout)
+        except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as e:
+            print(f"[warn] mạng/timeout sau {time.time() - t0:.0f}s ({type(e).__name__}), thử lại {attempt + 1}/5",
+                  file=sys.stderr)
+            time.sleep(10 * (attempt + 1))
+            continue
         if r.status_code == 200:
-            parts = r.json()["candidates"][0]["content"]["parts"]
+            try:
+                parts = r.json()["candidates"][0]["content"]["parts"]
+            except (KeyError, IndexError):
+                print(f"[warn] phản hồi rỗng/bị chặn: {r.text[:200]}", file=sys.stderr)
+                time.sleep(3)
+                continue
             txt = "".join(x.get("text", "") for x in parts if not x.get("thought"))
             txt = re.sub(r"^```(?:json)?|```$", "", txt.strip()).strip()
             try:
@@ -77,12 +93,18 @@ def ask(batch, model, key):
                 print(f"[warn] JSON lỗi ({e}), thử lại {attempt + 1}/5", file=sys.stderr)
                 time.sleep(3)
                 continue
+        if r.status_code == 400 and "thinking" in r.text.lower() and "thinkingConfig" in gen:
+            print("[warn] model không nhận thinkingConfig — bỏ tham số này và thử lại", file=sys.stderr)
+            del gen["thinkingConfig"]
+            continue
         if r.status_code == 429 and "per day" in r.text.lower():
             raise SystemExit("Hết quota ngày của Gemini — dừng, dữ liệu đã sinh vẫn được giữ.")
         if r.status_code == 404:
             raise SystemExit(f"Model '{model}' không dùng được (404) — đổi generate.model trong config/config.yml "
                              f"hoặc nhập ô 'model' khi chạy workflow.\n{r.text[:400]}")
         if r.status_code in (429, 500, 503):
+            print(f"[warn] HTTP {r.status_code} sau {time.time() - t0:.0f}s, chờ rồi thử lại {attempt + 1}/5",
+                  file=sys.stderr)
             time.sleep(15 * (attempt + 1))
             continue
         raise RuntimeError(f"HTTP {r.status_code}: {r.text[:300]}")
@@ -116,7 +138,7 @@ def main():
                 break
             t0, batch = time.time(), seeds[i:i + per]
             try:
-                res = ask(batch, model, os.environ["GEMINI_API_KEY"])
+                res = ask(batch, model, key, g.get("thinking", "minimal"), g.get("timeout", 180))
                 if not isinstance(res, list) or len(res) != len(batch):
                     raise ValueError("sai số phần tử")
                 for en, r in zip(batch, res):
