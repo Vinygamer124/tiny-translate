@@ -62,6 +62,11 @@ def load_seeds(raw, custom, done):
 def ask(batch, model, key, thinking="minimal", timeout=180):
     langs = ", ".join(f"{l} ({NAMES[l]})" for l in LANGS[1:])
     gen = {"responseMimeType": "application/json", "temperature": 0.2, "maxOutputTokens": 16384}
+    # ép đầu ra đúng khuôn JSON (mảng các object, mỗi ngôn ngữ một chuỗi) — giảm hẳn lỗi JSON hỏng
+    gen["responseSchema"] = {"type": "ARRAY", "items": {
+        "type": "OBJECT",
+        "properties": {l: {"type": "STRING"} for l in LANGS[1:]},
+        "required": list(LANGS[1:])}}
     if thinking and thinking != "off":
         # tắt/giảm "suy nghĩ" của model — dịch thuần không cần, mà bật thì chậm và dễ timeout
         gen["thinkingConfig"] = {"thinkingLevel": thinking}
@@ -90,9 +95,14 @@ def ask(batch, model, key, thinking="minimal", timeout=180):
                 # strict=False: cho phép ký tự điều khiển (xuống dòng/tab thô) nằm trong chuỗi — Gemini thỉnh thoảng trả vậy
                 return json.loads(txt, strict=False)
             except json.JSONDecodeError as e:
-                print(f"[warn] JSON lỗi ({e}), thử lại {attempt + 1}/5", file=sys.stderr)
+                near = txt[max(0, e.pos - 50):e.pos + 30].replace("\n", "\\n")
+                print(f"[warn] JSON lỗi ({e}) gần: …{near}…, thử lại {attempt + 1}/5", file=sys.stderr)
                 time.sleep(3)
                 continue
+        if r.status_code == 400 and "schema" in r.text.lower() and "responseSchema" in gen:
+            print("[warn] model không nhận responseSchema — bỏ tham số này và thử lại", file=sys.stderr)
+            del gen["responseSchema"]
+            continue
         if r.status_code == 400 and "thinking" in r.text.lower() and "thinkingConfig" in gen:
             print("[warn] model không nhận thinkingConfig — bỏ tham số này và thử lại", file=sys.stderr)
             del gen["thinkingConfig"]
