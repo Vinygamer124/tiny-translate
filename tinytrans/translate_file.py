@@ -4,6 +4,9 @@ Mỗi dòng:  en>vi: Hello world               dịch en -> vi
            en>vi: Hello || Xin chào         có bản tham chiếu sau ' || '
            en>*: Hello                      dịch sang cả 15 ngôn ngữ còn lại
 Dòng trống hoặc bắt đầu bằng # bị bỏ qua.
+
+Chế độ nhập tay:  --text "Hello | How are you?" --src-lang en --tgt-lang vi   (tgt-lang = all → cả 15 ngôn ngữ còn lại)
+Nhiều câu ngăn cách bằng dấu | hoặc xuống dòng.
 """
 import argparse
 import html
@@ -55,6 +58,41 @@ def parse(path):
             else:
                 items.append({"line": n, "src": s, "tgt": tg, "text": text.strip(), "ref": ref.strip()})
     return items, errors
+
+
+def parse_text(text, src, tgt):
+    """Chế độ nhập tay: một đoạn văn bản, chia câu bằng '|' hoặc xuống dòng, một cặp ngôn ngữ cho tất cả."""
+    items, errors = [], []
+    src, tgt = src.lower().strip(), tgt.lower().strip()
+    if src not in LANGS:
+        return items, [f"ngôn ngữ nguồn '{src}' không thuộc 16 ngôn ngữ"]
+    targets = [l for l in LANGS if l != src] if tgt in ("*", "all") else [tgt]
+    for tg in targets:
+        if tg not in LANGS:
+            errors.append(f"ngôn ngữ đích '{tg}' không thuộc 16 ngôn ngữ")
+            return [], errors
+        if tg == src:
+            errors.append(f"nguồn và đích trùng nhau ({src})")
+            return [], errors
+    segs = [x.strip() for x in re.split(r"[|\n]", text.replace("\\n", "\n")) if x.strip()]
+    for n, seg in enumerate(segs, 1):
+        for tg in targets:
+            items.append({"line": n, "src": src, "tgt": tg, "text": seg, "ref": ""})
+    return items, errors
+
+
+def write_summary(items, meta):
+    """In kết quả ra log và ra tab Summary của lần chạy (GITHUB_STEP_SUMMARY)."""
+    for it in items:
+        print(f"[{it['src']}→{it['tgt']}] {it['text']}\n    => {it['out']}")
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not path:
+        return
+    cell = lambda x: x.replace("|", "\\|").replace("\n", " ")
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(f"### Kết quả dịch\n_{meta}_\n\n| Hướng | Câu nguồn | Bản dịch |\n|---|---|---|\n")
+        for it in items[:300]:
+            f.write(f"| {it['src']} → {it['tgt']} | {cell(it['text'])} | {cell(it['out'])} |\n")
 
 
 def run_checkpoint(items, a):
@@ -129,16 +167,25 @@ def main():
     ap.add_argument("--out", default="translations")
     ap.add_argument("--rows-per-page", type=int, default=15)
     ap.add_argument("--no-png", action="store_true")
+    ap.add_argument("--text", default="", help="văn bản nhập tay (bỏ qua --input); nhiều câu ngăn cách bằng |")
+    ap.add_argument("--src-lang", default="en")
+    ap.add_argument("--tgt-lang", default="vi", help="mã ngôn ngữ đích hoặc 'all'")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
-    items, errors = parse(a.input)
+    if a.text.strip():
+        items, errors = parse_text(a.text, a.src_lang, a.tgt_lang)
+        label = "nhập tay"
+    else:
+        items, errors = parse(a.input)
+        label = os.path.basename(a.input)
     for e in errors:
         print("[warn]", e)
     if not items:
         raise SystemExit("Không có cặp dịch hợp lệ trong file.")
     ms, desc = (run_checkpoint if a.source == "checkpoint" else run_onnx)(items, a)
+    write_summary(items, f"{desc} · {len(items)} bản dịch")
     show_ref = any(it["ref"] for it in items)
-    meta = f"{desc} · {len(items)} câu · trung bình {ms:.0f} ms/câu · file: {os.path.basename(a.input)}"
+    meta = f"{desc} · {len(items)} câu · trung bình {ms:.0f} ms/câu · nguồn: {label}"
     chunks = [items[i:i + a.rows_per_page] for i in range(0, len(items), a.rows_per_page)]
     pages = [page_html(c, 1 + k * a.rows_per_page, "Tiny-Translate — đánh giá bản dịch", meta,
                        errors if k == 0 else [], show_ref) for k, c in enumerate(chunks)]

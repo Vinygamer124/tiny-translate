@@ -9,7 +9,12 @@ on:
         description: Số dòng (câu EN x 15 ngôn ngữ) tối đa
         default: "30000"
       model:
-        description: Model Gemini (trống = theo config)
+        description: Model Gemini (config = lấy generate.model trong config.yml)
+        type: choice
+        options: [config, gemini-3.5-flash-lite, gemini-3.5-flash]
+        default: config
+      model_custom:
+        description: "(tuỳ chọn) Tên model khác — nếu điền sẽ ghi đè ô model ở trên"
         default: ""
 permissions:
   contents: write
@@ -31,11 +36,16 @@ jobs:
           rel_pull data-raw data/raw --pattern 'en-vi.train*' --pattern 'en-es.train*' --pattern 'en-fr.train*'
           rel_pull data-synth data/synth
       - name: Sinh dữ liệu
+        env:
+          MODEL_CHOICE: ${{ inputs.model }}
+          MODEL_CUSTOM: ${{ inputs.model_custom }}
         run: |
           mkdir -p out
+          MODEL="$MODEL_CHOICE"; [ -n "$MODEL_CUSTOM" ] && MODEL="$MODEL_CUSTOM"
+          MARGS=(); [ "$MODEL" != "config" ] && [ -n "$MODEL" ] && MARGS=(--model "$MODEL")
+          echo "Model: ${MODEL:-config}"
           python -m tinytrans.generate_gemini --out out/synth-${{ github.run_id }}.jsonl \
-            --max-minutes ${{ inputs.max_minutes }} --max-rows ${{ inputs.max_rows }} \
-            ${{ inputs.model != '' && format('--model {0}', inputs.model) || '' }}
+            --max-minutes ${{ inputs.max_minutes }} --max-rows ${{ inputs.max_rows }} "${MARGS[@]}"
       - name: Đẩy lên release data-synth
         if: always()
         run: |

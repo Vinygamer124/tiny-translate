@@ -36,11 +36,12 @@ Mọi trạng thái nằm trong **GitHub Releases** (không cần server): `data
 ## Chạy
 
 1. **Actions → 01 Collect data** → Run. Xong tự chạy **02 Clean dataset**.
-2. (Tuỳ chọn, nên làm) **03 Generate data** — có thể chạy nhiều lần, mỗi lần nối thêm; rồi chạy lại **02**.
+2. (Tuỳ chọn, nên làm) **03 Generate data** (chọn model `gemini-3.5-flash-lite` / `gemini-3.5-flash` hoặc gõ tên khác ở `model_custom`) — có thể chạy nhiều lần, mỗi lần nối thêm; rồi chạy lại **02**.
 3. **04 Train model** → Run. Mỗi lượt ≤ ~5h20; tự dispatch lượt kế tiếp cho tới `total_steps`, rồi tự chạy **05 Evaluate**, đạt ngưỡng `min_chrf` thì tự chạy **06 Export ONNX**.
 4. Tải `tiny-translate-int8.zip` ở tab **Releases**.
 5. **07 Translate samples** (chạy được bất cứ lúc nào, kể cả khi mới train dở): dịch file `.txt` nhiều cặp ngôn ngữ rồi vẽ ảnh PNG để bạn đọc bằng mắt (tải ở mục *Artifacts* của lần chạy).
    Sửa `samples/pairs.txt` hoặc thêm file mới trong repo; mỗi dòng `en>vi: câu`, thêm bản tham chiếu sau ` || `, hoặc `en>*: câu` để dịch ra cả 15 ngôn ngữ còn lại.
+   **Nhập tay:** điền văn bản vào ô `text` (nhiều câu ngăn cách bằng `|`), chọn `src_lang` và `tgt_lang` (`all` = cả 15 ngôn ngữ còn lại) — kết quả hiện ngay ở tab **Summary** của lần chạy; bỏ chọn `png` để chạy nhanh hơn. Ô `text` trống thì dịch theo file như cũ.
    Chọn `source = checkpoint` (model PyTorch đang train) hoặc `onnx` (bản đã export).
 
 Muốn train lại từ đầu: chạy 04 với `reset = true`.
