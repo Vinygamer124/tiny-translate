@@ -1,0 +1,52 @@
+name: 04 Train model
+on:
+  workflow_dispatch:
+    inputs:
+      max_minutes:
+        description: Phút train tối đa mỗi lượt (job giới hạn 360)
+        default: "320"
+      auto_continue:
+        description: Tự chạy lượt tiếp theo cho đến khi đủ total_steps, rồi chạy 05 Evaluate
+        type: boolean
+        default: true
+      reset:
+        description: Bỏ checkpoint, train lại từ đầu
+        type: boolean
+        default: false
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: train-model
+  cancel-in-progress: false
+env:
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  train:
+    runs-on: ubuntu-latest   # repo PUBLIC: 4 vCPU / 16 GB; repo private chỉ 2 vCPU / 7 GB
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11", cache: pip }
+      - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install -r requirements.txt
+      - name: Tải dữ liệu + checkpoint
+        run: |
+          source scripts/release.sh
+          rel_pull data-clean data/clean
+          if [ "${{ inputs.reset }}" != "true" ]; then rel_pull model-ckpt ckpt; fi
+      - name: Train
+        run: python -m tinytrans.train --data data/clean --ckpt ckpt --max-minutes ${{ inputs.max_minutes }}
+      - name: Lưu checkpoint
+        if: always()
+        run: |
+          source scripts/release.sh
+          if [ -f ckpt/last.pt ]; then rel_push model-ckpt ckpt/last.pt ckpt/train_log.jsonl; fi
+      - name: Nối lượt / chuyển sang đánh giá
+        run: |
+          if [ -f ckpt/DONE ]; then
+            gh workflow run evaluate-model.yml
+          elif [ "${{ inputs.auto_continue }}" = "true" ]; then
+            gh workflow run train-model.yml -f max_minutes=${{ inputs.max_minutes }} -f auto_continue=true
+          fi

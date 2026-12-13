@@ -1,0 +1,40 @@
+name: 06 Export ONNX
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Phiên bản (trống = ngày giờ hiện tại)
+        default: ""
+permissions:
+  contents: write
+env:
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11", cache: pip }
+      - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install -r requirements.txt
+      - name: Tải dữ liệu + checkpoint
+        run: |
+          source scripts/release.sh
+          rel_pull data-clean data/clean --pattern 'test.jsonl' --pattern 'spm.model'
+          rel_pull model-ckpt ckpt --pattern 'last.pt'
+      - name: Export + kiểm tra + int8
+        run: |
+          V="${{ inputs.version }}"; [ -n "$V" ] || V="$(date -u +%Y.%m.%d-%H%M)"
+          echo "VERSION=$V" >> "$GITHUB_ENV"
+          python -m tinytrans.export_onnx --ckpt ckpt/last.pt --data data/clean --out out --version "$V"
+          ls -lh out
+      - name: Phát hành
+        run: |
+          gh release create "model-v$VERSION" --title "Tiny-Translate $VERSION" --notes-file out/RELEASE.md \
+            out/tiny-translate-int8.zip out/tiny-translate-fp32.zip out/export_report.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: onnx-${{ env.VERSION }}
+          path: out/

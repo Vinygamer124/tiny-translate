@@ -1,0 +1,48 @@
+name: 01 Collect data
+on:
+  workflow_dispatch:
+    inputs:
+      max_pairs_per_lang:
+        description: Số cặp câu tối đa mỗi ngôn ngữ (trống = theo config)
+        default: ""
+      auto_next:
+        description: Chạy 02 Clean dataset khi xong
+        type: boolean
+        default: true
+permissions:
+  contents: write
+  actions: write
+env:
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: source scripts/release.sh && rel_ensure data-raw
+  collect:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        lang: [vi, ja, ko, zh, th, id, es, pt, fr, de, ru, hi, ar, tr, it]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11", cache: pip }
+      - run: pip install -r requirements.txt
+      - name: Tải en-${{ matrix.lang }}
+        env:
+          MAXP: ${{ inputs.max_pairs_per_lang }}
+        run: python -m tinytrans.collect --lang ${{ matrix.lang }} --out data/raw ${MAXP:+--max-pairs $MAXP}
+      - name: Đẩy lên release data-raw
+        run: source scripts/release.sh && rel_push data-raw data/raw/*.gz
+  next:
+    needs: collect
+    if: inputs.auto_next
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: gh workflow run clean-dataset.yml

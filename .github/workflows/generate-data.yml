@@ -1,0 +1,44 @@
+name: 03 Generate data (Gemini teacher)
+on:
+  workflow_dispatch:
+    inputs:
+      max_minutes:
+        description: Thời gian chạy tối đa (phút)
+        default: "300"
+      max_rows:
+        description: Số dòng (câu EN x 15 ngôn ngữ) tối đa
+        default: "30000"
+      model:
+        description: Model Gemini (trống = theo config)
+        default: ""
+permissions:
+  contents: write
+env:
+  GH_TOKEN: ${{ github.token }}
+  GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11", cache: pip }
+      - run: pip install -r requirements.txt
+      - name: Tải seed (data-raw) + dữ liệu đã sinh trước đó
+        run: |
+          source scripts/release.sh
+          rel_pull data-raw data/raw --pattern 'en-vi.train*' --pattern 'en-es.train*' --pattern 'en-fr.train*'
+          rel_pull data-synth data/synth
+      - name: Sinh dữ liệu
+        run: |
+          mkdir -p out
+          python -m tinytrans.generate_gemini --out out/synth-${{ github.run_id }}.jsonl \
+            --max-minutes ${{ inputs.max_minutes }} --max-rows ${{ inputs.max_rows }} \
+            ${{ inputs.model != '' && format('--model {0}', inputs.model) || '' }}
+      - name: Đẩy lên release data-synth
+        if: always()
+        run: |
+          source scripts/release.sh
+          f=out/synth-${{ github.run_id }}.jsonl
+          if [ -s "$f" ]; then gzip "$f"; rel_push data-synth "$f.gz"; else echo "không có dữ liệu mới"; fi

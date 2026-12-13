@@ -1,0 +1,54 @@
+name: 05 Evaluate model
+on:
+  workflow_dispatch:
+    inputs:
+      min_chrf:
+        description: Ngưỡng chrF++ trung bình để cho phép export (0 = không chặn)
+        default: "0"
+      n_per_direction:
+        description: Số câu test mỗi hướng
+        default: "200"
+      auto_export:
+        description: Đạt ngưỡng thì chạy 06 Export ONNX
+        type: boolean
+        default: true
+permissions:
+  contents: write
+  actions: write
+env:
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11", cache: pip }
+      - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install -r requirements.txt
+      - name: Tải test set + checkpoint
+        run: |
+          source scripts/release.sh
+          rel_pull data-clean data/clean --pattern 'test.jsonl' --pattern 'spm.model'
+          rel_pull model-ckpt ckpt --pattern 'last.pt'
+      - name: Đánh giá
+        id: eval
+        run: python -m tinytrans.evaluate --data data/clean --ckpt ckpt/last.pt --out eval --n ${{ inputs.n_per_direction }} --min-chrf ${{ inputs.min_chrf }}
+      - name: Báo cáo
+        if: always()
+        run: '[ -f eval/report.md ] && cat eval/report.md >> "$GITHUB_STEP_SUMMARY" || true'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eval
+          path: eval/
+      - name: Lưu metrics
+        if: always() && hashFiles('eval/metrics.json') != ''
+        run: source scripts/release.sh && rel_push model-ckpt eval/metrics.json
+      - name: Không đạt ngưỡng
+        if: steps.eval.outputs.passed != 'true'
+        run: echo "::error::chrF++ dưới ngưỡng ${{ inputs.min_chrf }}" && exit 1
+      - name: Export ONNX
+        if: inputs.auto_export
+        run: gh workflow run export-onnx.yml

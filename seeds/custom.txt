@@ -1,0 +1,7 @@
+# Mỗi dòng một câu tiếng Anh thuộc đúng miền của app (tiêu đề video, caption, phụ đề).
+# Dòng bắt đầu bằng # bị bỏ qua. generate-data sẽ dịch các câu này TRƯỚC khi lấy câu từ OPUS.
+POV: you finally understand the lesson 😭 #fyp
+This is the funniest thing I've seen all week
+Wait for the ending, it gets crazy 🔥
+How to cook perfect rice in 10 minutes
+Nobody told me it would be this hard

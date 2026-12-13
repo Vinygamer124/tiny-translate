@@ -1,0 +1,28 @@
+name: 02 Clean dataset
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+env:
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  clean:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11", cache: pip }
+      - run: pip install -r requirements.txt
+      - name: Tải data-raw + data-synth
+        run: |
+          source scripts/release.sh
+          rel_pull data-raw data/raw
+          rel_pull data-synth data/synth
+          ls -la data/raw | head -50
+      - name: Làm sạch, train SentencePiece, mã hoá
+        run: python -m tinytrans.clean --raw data/raw --synth data/synth --out data/clean
+      - name: Thống kê
+        run: cat data/clean/stats.json >> "$GITHUB_STEP_SUMMARY"
+      - name: Đẩy lên release data-clean
+        run: source scripts/release.sh && rel_push data-clean data/clean/train.npz data/clean/valid.npz data/clean/test.jsonl data/clean/spm.model data/clean/spm.vocab data/clean/stats.json
