@@ -43,7 +43,7 @@ train:
 
 # ============ GEMINI (generate-data) ============
 generate:
-  model: gemini-2.5-flash               # đổi nếu model này đã ngừng
+  model: gemini-3.5-flash-lite          # gemini-2.5-flash đã ngừng cho user mới (404)
   rows_per_request: 8
   rpm: 10
 

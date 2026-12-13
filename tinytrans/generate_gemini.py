@@ -67,11 +67,15 @@ def ask(batch, model, key):
     for attempt in range(5):
         r = requests.post(API.format(model=model), params={"key": key}, json=body, timeout=120)
         if r.status_code == 200:
-            txt = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+            parts = r.json()["candidates"][0]["content"]["parts"]
+            txt = "".join(x.get("text", "") for x in parts if not x.get("thought"))
             txt = re.sub(r"^```(?:json)?|```$", "", txt.strip()).strip()
             return json.loads(txt)
         if r.status_code == 429 and "per day" in r.text.lower():
             raise SystemExit("Hết quota ngày của Gemini — dừng, dữ liệu đã sinh vẫn được giữ.")
+        if r.status_code == 404:
+            raise SystemExit(f"Model '{model}' không dùng được (404) — đổi generate.model trong config/config.yml "
+                             f"hoặc nhập ô 'model' khi chạy workflow.\n{r.text[:400]}")
         if r.status_code in (429, 500, 503):
             time.sleep(15 * (attempt + 1))
             continue
