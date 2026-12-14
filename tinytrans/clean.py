@@ -151,6 +151,8 @@ def main():
     ap.add_argument("--synth", default="data/synth")
     ap.add_argument("--out", default="data/clean")
     ap.add_argument("--config", default="config/config.yml")
+    ap.add_argument("--reuse-spm", action="store_true",
+                    help="giữ nguyên spm.model đã có trong --out (bắt buộc nếu muốn train tiếp checkpoint cũ)")
     a = ap.parse_args()
     cfg = load_config(a.config)
     c, rng = cfg["clean"], random.Random(1)
@@ -188,7 +190,10 @@ def main():
         raise SystemExit("Không có dữ liệu train — chạy 01 Collect data trước.")
 
     # 4) tokenizer + mã hoá
-    train_spm(train, cfg, a.out)
+    if a.reuse_spm and os.path.exists(f"{a.out}/spm.model"):
+        print("Giữ nguyên spm.model cũ (--reuse-spm) — token id khớp với checkpoint đã train")
+    else:
+        train_spm(train, cfg, a.out)
     sp = spm.SentencePieceProcessor(model_file=f"{a.out}/spm.model")
     ml = cfg["model"]["max_len"]
     kt = encode_set(train, sp, ml, f"{a.out}/train.npz")

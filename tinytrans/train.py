@@ -148,7 +148,7 @@ def main():
             loss = F.cross_entropy(model(s, ti).reshape(-1, V), to.reshape(-1), ignore_index=0,
                                    label_smoothing=tc["label_smoothing"])
             (loss / tc["accum_steps"]).backward()
-            run_loss += float(loss); run_n += 1; toks += int((s != 0).sum() + (to != 0).sum())
+            run_loss += float(loss.detach()); run_n += 1; toks += int((s != 0).sum() + (to != 0).sum())
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         opt.step(); opt.zero_grad(set_to_none=True)
         d = min(tc["ema_decay"], (1 + step) / (10 + step))

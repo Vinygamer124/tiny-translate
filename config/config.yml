@@ -51,3 +51,16 @@ generate:
 
 export:
   opset: 17
+
+# ============ BENCHMARK ONNX (workflow 08) ============
+# Runner GitHub là x86, KHÔNG phải ARM: kết quả đo trên runner là THẬT nhưng chỉ so sánh tương đối.
+# "slowdown" là hệ số GIẢ ĐỊNH để ước tính điện thoại = (ms đo trên runner) x slowdown.
+# Hiệu chỉnh: chạy cùng bộ câu (artifact bench_sentences.json) trên điện thoại thật, lấy ms_điện_thoại / ms_runner làm hệ số.
+bench:
+  n_sentences: 36          # chia đều 3 nhóm độ dài: ngắn / vừa / dài
+  repeats: 3               # mỗi câu đo nhiều lần, lấy trung vị
+  budget_ms: 1500          # ngân sách ms/câu (ước tính trên điện thoại) để đánh dấu đạt / không đạt
+  profiles:
+    - {name: weak,     label: "Yếu (cỡ Helio G / Snapdragon 4xx-6xx)",         threads: 2, slowdown: 3.0}
+    - {name: mid,      label: "Tầm trung (cỡ Snapdragon 7xx / Dimensity 7xxx)", threads: 4, slowdown: 1.6}
+    - {name: flagship, label: "Flagship (cỡ Snapdragon 8 / Dimensity 9xxx)",    threads: 4, slowdown: 0.8}

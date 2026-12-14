@@ -9,6 +9,7 @@ permissions:
   contents: write
 env:
   GH_TOKEN: ${{ github.token }}
+  PYTHONUNBUFFERED: "1"   # hiện log ngay, không bị đệm
 jobs:
   export:
     runs-on: ubuntu-latest

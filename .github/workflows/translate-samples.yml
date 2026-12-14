@@ -39,6 +39,7 @@ permissions:
   contents: read
 env:
   GH_TOKEN: ${{ github.token }}
+  PYTHONUNBUFFERED: "1"   # hiện log ngay, không bị đệm
 jobs:
   translate:
     runs-on: ubuntu-latest

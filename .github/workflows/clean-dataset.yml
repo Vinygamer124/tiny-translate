@@ -1,10 +1,16 @@
 name: 02 Clean dataset
 on:
   workflow_dispatch:
+    inputs:
+      retrain_spm:
+        description: "Train lại tokenizer (CHỈ khi train model từ đầu — sẽ làm checkpoint cũ vô dụng). Mặc định giữ spm.model cũ"
+        type: boolean
+        default: false
 permissions:
   contents: write
 env:
   GH_TOKEN: ${{ github.token }}
+  PYTHONUNBUFFERED: "1"   # hiện log ngay, không bị đệm
 jobs:
   clean:
     runs-on: ubuntu-latest
@@ -19,9 +25,12 @@ jobs:
           source scripts/release.sh
           rel_pull data-raw data/raw
           rel_pull data-synth data/synth
+          if [ "${{ inputs.retrain_spm }}" != "true" ]; then rel_pull data-clean data/clean --pattern 'spm.*'; fi
           ls -la data/raw | head -50
       - name: Làm sạch, train SentencePiece, mã hoá
-        run: python -m tinytrans.clean --raw data/raw --synth data/synth --out data/clean
+        run: |
+          EXTRA="--reuse-spm"; [ "${{ inputs.retrain_spm }}" = "true" ] && EXTRA=""
+          python -m tinytrans.clean --raw data/raw --synth data/synth --out data/clean $EXTRA
       - name: Thống kê
         run: cat data/clean/stats.json >> "$GITHUB_STEP_SUMMARY"
       - name: Đẩy lên release data-clean

@@ -15,12 +15,13 @@ import sentencepiece as spm
 
 
 class OnnxTranslator:
-    def __init__(self, d, variant="int8", kv=None):
+    def __init__(self, d, variant="int8", kv=None, threads=2):
         self.cfg = json.load(open(f"{d}/config.json", encoding="utf-8"))
         self.kv = self.cfg.get("kv_cache", False) if kv is None else kv
         self.sp = spm.SentencePieceProcessor(model_file=f"{d}/spm.model")
         so = ort.SessionOptions()
-        so.intra_op_num_threads = 2
+        so.intra_op_num_threads = threads
+        so.inter_op_num_threads = 1
         e, dn = ("encoder_kv", "decoder_kv") if self.kv else ("encoder", "decoder")
         self.enc = ort.InferenceSession(f"{d}/{e}.{variant}.onnx", so, providers=["CPUExecutionProvider"])
         self.dec = ort.InferenceSession(f"{d}/{dn}.{variant}.onnx", so, providers=["CPUExecutionProvider"])

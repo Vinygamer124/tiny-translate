@@ -18,7 +18,7 @@ Model dịch **siêu nhẹ, cố định 16 ngôn ngữ**, huấn luyện hoàn 
 ## Pipeline (`.github/workflows/`)
 
 ```
-01 collect-data → 02 clean-dataset → 04 train-model ⟲ (tự nối lượt) → 05 evaluate-model → 06 export-onnx
+01 collect-data → 02 clean-dataset → 04 train-model ⟲ (tự nối lượt) → 05 evaluate-model → 06 export-onnx → 08 benchmark-onnx
                                                   └──── 07 translate-samples (PNG để xem bằng mắt, chạy lúc nào cũng được)
                          ↑
                   03 generate-data (Gemini, chạy khi muốn thêm dữ liệu)
@@ -81,3 +81,9 @@ tinytrans/               common · collect · clean · generate_gemini · model 
 ```
 
 Chưa kiểm thử end-to-end trên runner thật: lần chạy đầu hãy chạy từng workflow thủ công, xem log rồi mới bật chế độ tự nối.
+
+## 08 Benchmark ONNX (giả lập điện thoại)
+Chạy sau **06 Export ONNX**. Tải các zip của release `model-v*` mới nhất (fp32, int8, int8-nocache), rồi đo ms/câu, tok/s, RAM đỉnh, thời gian nạp ở 3 hồ sơ máy (yếu / tầm trung / flagship, sửa ở `config/config.yml` → `bench.profiles`).
+- Giả lập bằng cách **giới hạn số nhân CPU + số luồng ONNX Runtime**. Runner là x86 nên số ms đo được là thật nhưng chỉ dùng để so sánh tương đối; cột "Ước tính ĐT" = ms đo × hệ số `slowdown` **giả định**.
+- Hiệu chỉnh: lấy artifact `bench_sentences.json`, đo cùng bộ câu trên điện thoại thật, rồi đặt `slowdown = ms_điện_thoại / ms_runner`.
+- Kết quả: tab Summary của lần chạy + artifact `bench-<tag>` (`bench.md`, `bench.json`).

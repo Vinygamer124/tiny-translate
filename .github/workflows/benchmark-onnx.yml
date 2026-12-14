@@ -1,0 +1,57 @@
+name: 08 Benchmark ONNX (giả lập điện thoại)
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Tag release model cần đo (trống = model-v* mới nhất)"
+        default: ""
+      n_sentences:
+        description: "Số câu đo (trống = theo config bench.n_sentences)"
+        default: ""
+      repeats:
+        description: "Số lần đo mỗi câu (trống = theo config)"
+        default: ""
+permissions:
+  contents: read
+env:
+  GH_TOKEN: ${{ github.token }}
+  PYTHONUNBUFFERED: "1"
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11", cache: pip }
+      - run: pip install -r requirements.txt
+      - name: Tải bản ONNX đã phát hành + tập test
+        env:
+          REL: ${{ inputs.release }}
+        run: |
+          source scripts/release.sh
+          TAG="$REL"
+          [ -n "$TAG" ] || TAG=$(gh release list --limit 100 --json tagName -q '[.[] | select(.tagName | startswith("model-v"))][0].tagName')
+          [ -n "$TAG" ] && [ "$TAG" != "null" ] || { echo "Chưa có release model-v* — chạy 06 Export ONNX trước"; exit 1; }
+          echo "Release: $TAG"; echo "TAG=$TAG" >> "$GITHUB_ENV"
+          mkdir -p bench_models dl
+          gh release download "$TAG" --dir dl --pattern '*.zip'
+          for z in dl/tiny-translate-*.zip; do
+            n=$(basename "$z" .zip); n=${n#tiny-translate-}
+            mkdir -p "bench_models/$n" && unzip -q -o "$z" -d "bench_models/$n"
+          done
+          ls bench_models
+          rel_pull data-clean data/clean --pattern 'test.jsonl'
+      - name: Đo tốc độ (3 hồ sơ máy x các bản model)
+        env:
+          N: ${{ inputs.n_sentences }}
+          R: ${{ inputs.repeats }}
+        run: |
+          ARGS=(); [ -n "$N" ] && ARGS+=(--n "$N"); [ -n "$R" ] && ARGS+=(--repeats "$R")
+          python -m tinytrans.bench_onnx --models bench_models --data data/clean --out bench_out "${ARGS[@]}"
+          echo "Release đo: \`$TAG\`" >> "$GITHUB_STEP_SUMMARY"
+          cat bench_out/bench.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bench-${{ env.TAG }}
+          path: bench_out/
