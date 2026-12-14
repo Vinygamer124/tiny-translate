@@ -15,9 +15,10 @@ import sentencepiece as spm
 
 
 class OnnxTranslator:
-    def __init__(self, d, variant="int8", kv=None, threads=2):
+    def __init__(self, d, variant=None, kv=None, threads=2):
         self.cfg = json.load(open(f"{d}/config.json", encoding="utf-8"))
         self.kv = self.cfg.get("kv_cache", False) if kv is None else kv
+        variant = variant or self.cfg.get("variant", "int8")
         self.sp = spm.SentencePieceProcessor(model_file=f"{d}/spm.model")
         so = ort.SessionOptions()
         so.intra_op_num_threads = threads

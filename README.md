@@ -87,3 +87,24 @@ Chạy sau **06 Export ONNX**. Tải các zip của release `model-v*` mới nh�
 - Giả lập bằng cách **giới hạn số nhân CPU + số luồng ONNX Runtime**. Runner là x86 nên số ms đo được là thật nhưng chỉ dùng để so sánh tương đối; cột "Ước tính ĐT" = ms đo × hệ số `slowdown` **giả định**.
 - Hiệu chỉnh: lấy artifact `bench_sentences.json`, đo cùng bộ câu trên điện thoại thật, rồi đặt `slowdown = ms_điện_thoại / ms_runner`.
 - Kết quả: tab Summary của lần chạy + artifact `bench-<tag>` (`bench.md`, `bench.json`).
+
+## Huấn luyện kết hợp đánh giá (workflow 04)
+Bước 04 giờ tự làm cả ba việc, bạn không cần chạy riêng:
+- **Đầu mỗi lượt:** kiểm tra tokenizer (round-trip, ký tự �, `<unk>`), từ vựng theo ngôn ngữ (token/ký tự, tỉ lệ byte-fallback) và nhãn đích (tin/tout lệch, EOS, thẻ ngôn ngữ, sai hệ chữ, câu chép nguyên). Cảnh báo in ra log và tab Summary.
+- **Mỗi 2000 step (`train.eval_every`) và cuối mỗi lượt:** teacher-forcing loss/acc theo ngôn ngữ đích, rồi dịch thử 30 hướng bằng trọng số EMA: chrF, BLEU, tỉ lệ lặp, cụt (không EOS), sai hệ chữ, ký tự �, bảng cân bằng en→X vs X→en.
+- **Log chi tiết:** mỗi 50 step có `loss, lr, gnorm, tok_s, step_s, eta_h, tgt_en_share`; mỗi 500 step có `lang_loss` (loss từng ngôn ngữ đích) và `lang_seq_share`. Tải file ở Artifacts (`train-logs-*`): `train_log.jsonl`, `eval_history.jsonl`, `eval_latest.md`, `data_checks.json`.
+- **Cân bằng:** `train.en_to_x_prob` (tỉ lệ mẫu en→X), `train.focus_langs` + `focus_boost` (lấy mẫu nhiều hơn các ngôn ngữ yếu). Chạy 09 Diagnose để chạy 5 kiểm tra bất cứ lúc nào (kể cả khi chưa có checkpoint).
+- Đo chrF cho ja/zh/th dùng **chrF thuần** (không n-gram từ) vì các ngôn ngữ này không có khoảng trắng; chrF++ sẽ lệch hẳn so với BLEU.
+
+## Gemini: dành một đợt cho ngôn ngữ yếu
+Workflow 03 có ô `langs` (vd `ja,ko,th,zh`): chỉ sinh các ngôn ngữ đó (nhiều câu hơn/ngày, prompt gọn hơn). Mọi bản dịch bị lọc: rỗng, sai hệ chữ, chép nguyên câu Anh, độ dài vô lý. Số bị loại theo từng ngôn ngữ in ra log.
+
+## 05 Evaluate: đo thêm hướng X→Y (tuỳ chọn)
+Mặc định 05 chỉ đo en↔X vì tập test OPUS chỉ có cặp qua tiếng Anh. Ô `cross` bật đo X→Y (vd vi→ja): `sample` = 8 ngôn ngữ (56 hướng), `all` = 15 ngôn ngữ (210 hướng, lâu hơn nhiều); `cross_n` = số câu mỗi hướng. Đáp án lấy từ các dòng Gemini bị giữ riêng khỏi train (md5(en) % 100 == 0, ~1% số dòng), nên là đáp án do Gemini dịch và mẫu nhỏ. Điểm X→Y không tính vào `avg_chrf` / ngưỡng `min_chrf`.
+
+## 06 Export ONNX: bản đầy đủ + nhiều bản lượng tử hoá
+Ô `variants` chọn các bản: `fp32` (đầy đủ, luôn có), `fp16`, `int8` (per-tensor), `int8pc` (per-channel), `uint8`, `int4` (weight-only, thử nghiệm); `all` = tất cả. Mỗi bản có cả đồ thị KV-cache và bản cũ không cache.
+- Mỗi bản được so với PyTorch bằng **teacher forcing**: % vị trí token top-1 của ONNX trùng PyTorch + độ lệch logit (ổn định hơn việc so câu dịch greedy, vốn dễ lệch khi hai token có logit gần bằng nhau ở model còn non). Bản không đạt ngưỡng chỉ bị đánh dấu ⚠️, **không làm dừng cả lần export**; chỉ dừng khi chính fp32 hỏng thật (<90% khớp).
+- Release gồm `tiny-translate-<bản>.zip` cho từng bản dùng được, `-nocache` dự phòng cho fp32/int8, và `export_report.json`. Bảng so sánh nằm ở tab Summary và `RELEASE.md`.
+- Workflow 08 Benchmark có ô `only` để chọn bản cần đo (vd `fp32,int8,int4`).
+

@@ -1,0 +1,33 @@
+name: 09 Diagnose (5 kiểm tra trước khi train tiếp)
+on:
+  workflow_dispatch:
+    inputs:
+      n:
+        description: Số câu dịch thử mỗi hướng (greedy decoding)
+        default: "32"
+permissions:
+  contents: read
+env:
+  GH_TOKEN: ${{ github.token }}
+  PYTHONUNBUFFERED: "1"
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11", cache: pip }
+      - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install -r requirements.txt
+      - name: Tải dữ liệu + checkpoint (nếu có)
+        run: |
+          source scripts/release.sh
+          rel_pull data-clean data/clean
+          rel_pull model-ckpt ckpt --pattern 'last.pt' || echo "chưa có checkpoint — chỉ chạy kiểm tra 1-3"
+      - name: Chẩn đoán
+        run: python -m tinytrans.diagnose --data data/clean --ckpt ckpt/last.pt --out diag_out --n ${{ inputs.n }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: diagnose
+          path: diag_out/

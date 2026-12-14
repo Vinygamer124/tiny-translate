@@ -8,6 +8,9 @@ on:
       n_sentences:
         description: "Số câu đo (trống = theo config bench.n_sentences)"
         default: ""
+      only:
+        description: "Chỉ đo các bản này, vd fp32,int8,int4 (trống = tất cả bản trong release; nhiều bản thì chạy lâu)"
+        default: ""
       repeats:
         description: "Số lần đo mỗi câu (trống = theo config)"
         default: ""
@@ -19,7 +22,7 @@ env:
 jobs:
   bench:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -46,8 +49,9 @@ jobs:
         env:
           N: ${{ inputs.n_sentences }}
           R: ${{ inputs.repeats }}
+          ONLY: ${{ inputs.only }}
         run: |
-          ARGS=(); [ -n "$N" ] && ARGS+=(--n "$N"); [ -n "$R" ] && ARGS+=(--repeats "$R")
+          ARGS=(); [ -n "$N" ] && ARGS+=(--n "$N"); [ -n "$R" ] && ARGS+=(--repeats "$R"); [ -n "$ONLY" ] && ARGS+=(--only "$ONLY")
           python -m tinytrans.bench_onnx --models bench_models --data data/clean --out bench_out "${ARGS[@]}"
           echo "Release đo: \`$TAG\`" >> "$GITHUB_STEP_SUMMARY"
           cat bench_out/bench.md >> "$GITHUB_STEP_SUMMARY"

@@ -5,6 +5,9 @@ on:
       version:
         description: Phiên bản (trống = ngày giờ hiện tại)
         default: ""
+      variants:
+        description: "Các bản xuất, ngăn cách bằng dấu phẩy: fp32,fp16,int8,int8pc,uint8,int4 (all = tất cả). fp32 luôn được xuất"
+        default: all
 permissions:
   contents: write
 env:
@@ -13,7 +16,7 @@ env:
 jobs:
   export:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -29,12 +32,12 @@ jobs:
         run: |
           V="${{ inputs.version }}"; [ -n "$V" ] || V="$(date -u +%Y.%m.%d-%H%M)"
           echo "VERSION=$V" >> "$GITHUB_ENV"
-          python -m tinytrans.export_onnx --ckpt ckpt/last.pt --data data/clean --out out --version "$V"
+          python -m tinytrans.export_onnx --ckpt ckpt/last.pt --data data/clean --out out --version "$V" --variants "${{ inputs.variants }}"
           ls -lh out
       - name: Phát hành
         run: |
           gh release create "model-v$VERSION" --title "Tiny-Translate $VERSION" --notes-file out/RELEASE.md \
-            out/tiny-translate-int8.zip out/tiny-translate-fp32.zip out/tiny-translate-int8-nocache.zip out/export_report.json
+            out/tiny-translate-*.zip out/export_report.json
       - uses: actions/upload-artifact@v4
         with:
           name: onnx-${{ env.VERSION }}

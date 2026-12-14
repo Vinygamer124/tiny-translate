@@ -16,6 +16,9 @@ on:
       rows_per_request:
         description: "Số câu EN mỗi request (trống = theo config). Quota ngày tính theo request nên tăng lên = ra nhiều dòng hơn"
         default: ""
+      langs:
+        description: "Chỉ sinh các ngôn ngữ này, ngăn cách bằng dấu phẩy (vd ja,ko,th,zh). Trống = cả 15. Dùng để dành một đợt cải thiện ngôn ngữ yếu"
+        default: ""
       model_custom:
         description: "(tuỳ chọn) Tên model khác — nếu điền sẽ ghi đè ô model ở trên"
         default: ""
@@ -44,11 +47,13 @@ jobs:
           MODEL_CHOICE: ${{ inputs.model }}
           MODEL_CUSTOM: ${{ inputs.model_custom }}
           ROWS_PER_REQ: ${{ inputs.rows_per_request }}
+          LANGS_SEL: ${{ inputs.langs }}
         run: |
           mkdir -p out
           MODEL="$MODEL_CHOICE"; [ -n "$MODEL_CUSTOM" ] && MODEL="$MODEL_CUSTOM"
           MARGS=(); [ "$MODEL" != "config" ] && [ -n "$MODEL" ] && MARGS=(--model "$MODEL")
           [ -n "$ROWS_PER_REQ" ] && MARGS+=(--rows-per-request "$ROWS_PER_REQ")
+          [ -n "$LANGS_SEL" ] && MARGS+=(--langs "$LANGS_SEL")
           echo "Model: ${MODEL:-config}"
           python -m tinytrans.generate_gemini --out out/synth-${{ github.run_id }}.jsonl \
             --max-minutes ${{ inputs.max_minutes }} --max-rows ${{ inputs.max_rows }} "${MARGS[@]}"

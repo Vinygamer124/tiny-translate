@@ -8,6 +8,14 @@ on:
       n_per_direction:
         description: Số câu test mỗi hướng
         default: "200"
+      cross:
+        description: "Đo thêm hướng X->Y không qua tiếng Anh (vd vi->ja). none = tắt; sample = 8 ngôn ngữ/56 hướng; all = 15 ngôn ngữ/210 hướng (LÂU hơn nhiều)"
+        type: choice
+        options: [none, sample, all]
+        default: none
+      cross_n:
+        description: Số câu mỗi hướng X->Y (đáp án lấy từ dòng Gemini giữ riêng, ~1% tổng số dòng)
+        default: "20"
       auto_export:
         description: Đạt ngưỡng thì chạy 06 Export ONNX
         type: boolean
@@ -33,9 +41,10 @@ jobs:
           source scripts/release.sh
           rel_pull data-clean data/clean --pattern 'test.jsonl' --pattern 'spm.model'
           rel_pull model-ckpt ckpt --pattern 'last.pt'
+          if [ "${{ inputs.cross }}" != "none" ]; then rel_pull data-synth data/synth; fi
       - name: Đánh giá
         id: eval
-        run: python -m tinytrans.evaluate --data data/clean --ckpt ckpt/last.pt --out eval --n ${{ inputs.n_per_direction }} --min-chrf ${{ inputs.min_chrf }}
+        run: python -m tinytrans.evaluate --data data/clean --ckpt ckpt/last.pt --out eval --n ${{ inputs.n_per_direction }} --min-chrf ${{ inputs.min_chrf }} --cross ${{ inputs.cross }} --cross-n ${{ inputs.cross_n }}
       - name: Báo cáo
         if: always()
         run: '[ -f eval/report.md ] && cat eval/report.md >> "$GITHUB_STEP_SUMMARY" || true'

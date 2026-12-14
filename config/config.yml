@@ -38,6 +38,15 @@ train:
   total_steps: 40000
   valid_every: 1000
   valid_examples: 3000
+  # --- cân bằng hướng dịch / ngôn ngữ yếu ---
+  en_to_x_prob: 0.6                     # xác suất mẫu train là en→X (còn lại X→en); 0.5 = như cũ. en→X khó hơn nên cho nhiều hơn
+  focus_langs: [ja, ko, th, zh]         # ngôn ngữ đang yếu: được lấy mẫu nhiều hơn (để [] để tắt)
+  focus_boost: 1.5                      # hệ số nhân xác suất lấy mẫu cho focus_langs (1.0 = tắt)
+  # --- đánh giá ngay trong lúc train (greedy, trọng số EMA) ---
+  eval_every: 2000                      # mỗi N step (0 = tắt); thêm 1 lần cuối mỗi lượt
+  eval_n: 32                            # số câu test mỗi hướng (30 hướng) — nhỏ để nhanh (~vài phút)
+  eval_tf_n: 1000                       # số mẫu valid cho teacher-forcing
+  eval_at_end: true
   save_every_min: 20
   seed: 1
 
@@ -51,6 +60,7 @@ generate:
 
 export:
   opset: 17
+  preprocess: true        # tiền xử lý (gấp hằng, suy luận shape) trước khi lượng tử; bản nào kém sẽ tự thử lại không tiền xử lý
 
 # ============ BENCHMARK ONNX (workflow 08) ============
 # Runner GitHub là x86, KHÔNG phải ARM: kết quả đo trên runner là THẬT nhưng chỉ so sánh tương đối.

@@ -9,6 +9,9 @@ on:
         description: Tự chạy lượt tiếp theo cho đến khi đủ total_steps, rồi chạy 05 Evaluate
         type: boolean
         default: true
+      total_steps:
+        description: "Tổng số step đích (trống = theo config). Muốn train thêm sau khi đã đủ thì nhập số LỚN HƠN step hiện tại, ví dụ 80000"
+        default: ""
       reset:
         description: Bỏ checkpoint, train lại từ đầu
         type: boolean
@@ -38,16 +41,35 @@ jobs:
           rel_pull data-clean data/clean
           if [ "${{ inputs.reset }}" != "true" ]; then rel_pull model-ckpt ckpt; fi
       - name: Train
-        run: python -m tinytrans.train --data data/clean --ckpt ckpt --max-minutes ${{ inputs.max_minutes }}
+        env:
+          TOTAL_STEPS: ${{ inputs.total_steps }}
+        run: |
+          TARGS=(); [ -n "$TOTAL_STEPS" ] && TARGS=(--total-steps "$TOTAL_STEPS")
+          python -m tinytrans.train --data data/clean --ckpt ckpt --max-minutes ${{ inputs.max_minutes }} "${TARGS[@]}"
       - name: Lưu checkpoint
         if: always()
         run: |
           source scripts/release.sh
-          if [ -f ckpt/last.pt ]; then rel_push model-ckpt ckpt/last.pt ckpt/train_log.jsonl; fi
+          if [ -f ckpt/last.pt ]; then
+            FILES=(ckpt/last.pt ckpt/train_log.jsonl)
+            [ -f ckpt/eval_history.jsonl ] && FILES+=(ckpt/eval_history.jsonl)
+            rel_push model-ckpt "${FILES[@]}"
+          fi
+      - name: Lưu log + báo cáo đánh giá (tải về từ Artifacts)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: train-logs-${{ github.run_id }}
+          path: |
+            ckpt/train_log.jsonl
+            ckpt/eval_history.jsonl
+            ckpt/eval_latest.md
+            ckpt/data_checks.json
+          if-no-files-found: ignore
       - name: Nối lượt / chuyển sang đánh giá
         run: |
           if [ -f ckpt/DONE ]; then
             gh workflow run evaluate-model.yml
           elif [ "${{ inputs.auto_continue }}" = "true" ]; then
-            gh workflow run train-model.yml -f max_minutes=${{ inputs.max_minutes }} -f auto_continue=true
+            gh workflow run train-model.yml -f max_minutes=${{ inputs.max_minutes }} -f auto_continue=true -f total_steps="${{ inputs.total_steps }}"
           fi

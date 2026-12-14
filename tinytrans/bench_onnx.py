@@ -95,6 +95,7 @@ def main():
     ap.add_argument("--config", default="config/config.yml")
     ap.add_argument("--n", type=int, default=None)
     ap.add_argument("--repeats", type=int, default=None)
+    ap.add_argument("--only", default="", help="chỉ đo các bản này (tên thư mục, vd fp32,int8,int4); trống = tất cả")
     ap.add_argument("--dir"); ap.add_argument("--variant"); ap.add_argument("--threads", type=int)
     ap.add_argument("--cpus"); ap.add_argument("--sents")
     a = ap.parse_args()
@@ -111,11 +112,14 @@ def main():
         d = f"{a.models}/{name}"
         if not os.path.exists(f"{d}/config.json"):
             continue
-        variant = "fp32" if "fp32" in name else "int8"
+        variant = name.replace("-nocache", "")  # tên thư mục = tên biến thể (fp32, fp16, int8, int8pc, uint8, int4)
         mc = json.load(open(f"{d}/config.json", encoding="utf-8"))
         size = sum(os.path.getsize(f"{d}/{f}") for f in os.listdir(d) if f.endswith(".onnx")) / 1e6
         models.append({"name": name, "dir": d, "variant": variant, "kv": mc.get("kv_cache", False), "size_mb": size,
                        "label": f"{variant} {'KV-cache' if mc.get('kv_cache') else 'không cache'}"})
+    if a.only.strip():
+        keep = {x.strip() for x in a.only.split(",") if x.strip()}
+        models = [m for m in models if m["name"] in keep or m["name"].replace("-nocache", "") in keep]
     if not models:
         raise SystemExit("Không tìm thấy bản ONNX nào trong " + a.models)
     # bản 'int8-nocache' trùng hệt bản int8 chính khi bản chính cũng không dùng cache -> bỏ
