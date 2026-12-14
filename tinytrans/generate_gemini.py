@@ -19,7 +19,7 @@ API = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateC
 PROMPT = """You are a professional translator for short-video titles, captions and subtitles (casual social-media tone).
 Keep emojis, hashtags, numbers, names and slang meaning intact. Translate EACH English sentence into ALL of these languages:
 {langs}
-Return ONLY a JSON array with one object per sentence, same order. Each object has exactly these keys: {codes}.
+Return ONLY a JSON array with one object per sentence, same order. Each object has exactly these keys: en (the original English sentence copied unchanged), {codes}.
 Sentences (JSON array):
 {items}"""
 
@@ -65,8 +65,8 @@ def ask(batch, model, key, thinking="minimal", timeout=180):
     # ép đầu ra đúng khuôn JSON (mảng các object, mỗi ngôn ngữ một chuỗi) — giảm hẳn lỗi JSON hỏng
     gen["responseSchema"] = {"type": "ARRAY", "items": {
         "type": "OBJECT",
-        "properties": {l: {"type": "STRING"} for l in LANGS[1:]},
-        "required": list(LANGS[1:])}}
+        "properties": {l: {"type": "STRING"} for l in ["en"] + list(LANGS[1:])},
+        "required": ["en"] + list(LANGS[1:])}}
     if thinking and thinking != "off":
         # tắt/giảm "suy nghĩ" của model — dịch thuần không cần, mà bật thì chậm và dễ timeout
         gen["thinkingConfig"] = {"thinkingLevel": thinking}
@@ -108,7 +108,10 @@ def ask(batch, model, key, thinking="minimal", timeout=180):
             del gen["thinkingConfig"]
             continue
         if r.status_code == 429 and "per day" in r.text.lower():
-            raise SystemExit("Hết quota ngày của Gemini — dừng, dữ liệu đã sinh vẫn được giữ.")
+            print(f"Hết quota ngày của model '{model}' — dừng, dữ liệu đã sinh vẫn được giữ.\n"
+                  f"Quota tính theo model và theo project, reset 0h giờ Thái Bình Dương (khoảng 15h giờ Việt Nam mùa đông). "
+                  f"Đổi model khác hoặc chạy lại sau.\n{r.text[:300]}")
+            raise SystemExit(0)
         if r.status_code == 404:
             raise SystemExit(f"Model '{model}' không dùng được (404) — đổi generate.model trong config/config.yml "
                              f"hoặc nhập ô 'model' khi chạy workflow.\n{r.text[:400]}")
@@ -131,10 +134,11 @@ def main():
     ap.add_argument("--max-rows", type=int, default=100000)
     ap.add_argument("--model", default=None)
     ap.add_argument("--rpm", type=int, default=None)
+    ap.add_argument("--rows-per-request", type=int, default=None, help="số câu EN mỗi request (quota tính theo request)")
     ap.add_argument("--config", default="config/config.yml")
     a = ap.parse_args()
     g = load_config(a.config)["generate"]
-    model, rpm, per = a.model or g["model"], a.rpm or g["rpm"], g["rows_per_request"]
+    model, rpm, per = a.model or g["model"], a.rpm or g["rpm"], a.rows_per_request or g["rows_per_request"]
     key = os.environ.get("GEMINI_API_KEY")
     if not key:
         raise SystemExit("Thiếu secret GEMINI_API_KEY")
@@ -149,9 +153,21 @@ def main():
             t0, batch = time.time(), seeds[i:i + per]
             try:
                 res = ask(batch, model, key, g.get("thinking", "minimal"), g.get("timeout", 180))
-                if not isinstance(res, list) or len(res) != len(batch):
-                    raise ValueError("sai số phần tử")
-                for en, r in zip(batch, res):
+                if not isinstance(res, list):
+                    raise ValueError("phản hồi không phải mảng")
+                if len(res) == len(batch):
+                    pairs = list(zip(batch, res))
+                else:
+                    # sai số phần tử: ghép theo câu gốc model trả lại ("en"), câu nào thiếu sẽ được dịch ở lần chạy sau
+                    norm = lambda x: " ".join(str(x).split()).lower()
+                    got = {norm(r.get("en", "")): r for r in res if isinstance(r, dict)}
+                    pairs = [(en, got[norm(en)]) for en in batch if norm(en) in got]
+                    print(f"[warn] model trả {len(res)}/{len(batch)} phần tử — giữ {len(pairs)} câu ghép được", file=sys.stderr)
+                    if not pairs:
+                        raise ValueError("không ghép được câu nào")
+                for en, r in pairs:
+                    if not isinstance(r, dict):
+                        continue
                     if all(isinstance(r.get(l), str) and r[l].strip() for l in LANGS[1:]):
                         f.write(json.dumps({"en": en, **{l: r[l].strip() for l in LANGS[1:]}},
                                            ensure_ascii=False) + "\n")

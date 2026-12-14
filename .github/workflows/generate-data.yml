@@ -13,6 +13,9 @@ on:
         type: choice
         options: [config, gemini-3.5-flash-lite, gemini-3.5-flash]
         default: config
+      rows_per_request:
+        description: "Số câu EN mỗi request (trống = theo config). Quota ngày tính theo request nên tăng lên = ra nhiều dòng hơn"
+        default: ""
       model_custom:
         description: "(tuỳ chọn) Tên model khác — nếu điền sẽ ghi đè ô model ở trên"
         default: ""
@@ -40,10 +43,12 @@ jobs:
         env:
           MODEL_CHOICE: ${{ inputs.model }}
           MODEL_CUSTOM: ${{ inputs.model_custom }}
+          ROWS_PER_REQ: ${{ inputs.rows_per_request }}
         run: |
           mkdir -p out
           MODEL="$MODEL_CHOICE"; [ -n "$MODEL_CUSTOM" ] && MODEL="$MODEL_CUSTOM"
           MARGS=(); [ "$MODEL" != "config" ] && [ -n "$MODEL" ] && MARGS=(--model "$MODEL")
+          [ -n "$ROWS_PER_REQ" ] && MARGS+=(--rows-per-request "$ROWS_PER_REQ")
           echo "Model: ${MODEL:-config}"
           python -m tinytrans.generate_gemini --out out/synth-${{ github.run_id }}.jsonl \
             --max-minutes ${{ inputs.max_minutes }} --max-rows ${{ inputs.max_rows }} "${MARGS[@]}"
