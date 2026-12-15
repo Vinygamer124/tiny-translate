@@ -111,14 +111,14 @@ def load_tests(path):
 
 
 @torch.no_grad()
-def eval_directions(model, sp, tags, tests, n, max_len, dirs=None, n_samples=2):
+def eval_directions(model, sp, tags, tests, n, max_len, dirs=None, n_samples=2, translator=None):
     """model phải ở eval() với đúng trọng số cần đo. Trả về (metrics theo hướng, mẫu dịch)."""
     metrics, samples = {}, []
     for (s, t), items in sorted(tests.items()):
         if dirs is not None and (s, t) not in dirs:
             continue
         items = items[:n]
-        hyp, rows, cut = translate_ex(model, sp, tags, [x for x, _ in items], t, max_len)
+        hyp, rows, cut = (translator or translate_ex)(model, sp, tags, [x for x, _ in items], t, max_len)
         ref = [y for _, y in items]
         chrf = CHRF(word_order=0 if t in NO_WORD_ORDER else 2)
         c = chrf.corpus_score(hyp, [ref]).score

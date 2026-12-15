@@ -1,0 +1,70 @@
+name: 10 Auto (tự động hoàn toàn)
+# Chỉ cần chọn tổng số phút. Máy tự chia 7 bước, tự quyết khi nào đủ tốt để xuất ONNX, và (nếu bật) tự nối đợt kế tiếp.
+# ĐIỀU KIỆN: phải chạy 01 Collect data và 02 Clean dataset MỘT LẦN ĐẦU (ai fork/huấn luyện trên máy khác cũng vậy) — workflow sẽ dừng ngay nếu thiếu.
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: Tổng thời gian của đợt này (phút) — máy tự chia cho 7 bước
+        type: choice
+        options: ["90", "120", "320", "360"]
+        default: "320"
+      auto_next:
+        description: Tự nối đợt kế tiếp cho tới khi máy thấy đủ tốt (xuất ONNX) hoặc không còn cải thiện
+        type: boolean
+        default: true
+      chain:
+        description: "(Tự điền khi nối đợt — để nguyên 1 khi chạy tay)"
+        default: "1"
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: auto-pipeline
+  cancel-in-progress: false
+env:
+  GH_TOKEN: ${{ github.token }}
+  GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+  PYTHONUNBUFFERED: "1"
+jobs:
+  auto:
+    runs-on: ubuntu-latest   # repo PUBLIC: 4 vCPU / 16 GB; repo private chỉ 2 vCPU / 7 GB (đợt sẽ chậm hơn)
+    timeout-minutes: 360
+    steps:
+      - name: Ghi thời điểm bắt đầu (mọi mốc thời gian tính từ đây)
+        run: echo "START_TS=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+      - name: Kiểm tra điều kiện (phải có dữ liệu từ 01 + 02)
+        run: bash scripts/auto_preflight.sh
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11", cache: pip }
+      - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install -r requirements.txt -r requirements-auto.txt
+      - name: Tự động hoá (7 bước)
+        id: auto
+        run: python -m tinytrans.auto --minutes ${{ inputs.minutes }} --start-ts "$START_TS" --chain ${{ inputs.chain }} --auto-next ${{ inputs.auto_next }}
+      - name: Cứu checkpoint nếu đợt bị lỗi/bị cắt giữa chừng
+        if: always() && steps.auto.outcome != 'success'
+        run: |
+          source scripts/release.sh
+          if [ -f ckpt/last.pt ]; then
+            FILES=(ckpt/last.pt)
+            for f in ckpt/train_log.jsonl ckpt/eval_history.jsonl; do if [ -f "$f" ]; then FILES+=("$f"); fi; done
+            rel_push model-ckpt "${FILES[@]}"
+          fi
+      - name: Lưu báo cáo + log (Artifacts)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: auto-${{ github.run_id }}
+          path: |
+            auto/out/report/*.pdf
+            auto/out/report/*.html
+            auto/out/phone/phone_bench.json
+            auto/state/auto_history.jsonl
+            ckpt/train_log.jsonl
+            ckpt/eval_history.jsonl
+          if-no-files-found: ignore
+      - name: Nối đợt kế tiếp
+        if: steps.auto.outputs.next == 'continue'
+        run: gh workflow run auto-pipeline.yml -f minutes=${{ inputs.minutes }} -f auto_next=true -f chain=$(( ${{ inputs.chain }} + 1 ))

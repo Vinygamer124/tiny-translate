@@ -8,3 +8,4 @@ sentencepiece>=0.2.0
 sacrebleu>=2.4
 onnx>=1.16
 onnxruntime>=1.18
+onnx-ir>=0.1.0   # cần cho bản int4 (MatMulNBits) của onnxruntime

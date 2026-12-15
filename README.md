@@ -22,6 +22,9 @@ Model dịch **siêu nhẹ, cố định 16 ngôn ngữ**, huấn luyện hoàn 
                                                   └──── 07 translate-samples (PNG để xem bằng mắt, chạy lúc nào cũng được)
                          ↑
                   03 generate-data (Gemini, chạy khi muốn thêm dữ liệu)
+
+09 cleanup-runs (dọn lịch sử chạy workflow cho gọn, không đụng Releases)
+10 auto (TỰ ĐỘNG HOÀN TOÀN: gộp 03→02→04→benchmark→tinh chỉnh→test→báo cáo, tự quyết xuất ONNX)
 ```
 
 Mọi trạng thái nằm trong **GitHub Releases** (không cần server): `data-raw`, `data-synth`, `data-clean`, `model-ckpt`, và `model-vYYYY.MM.DD-HHMM` (bản ONNX cuối).
@@ -108,3 +111,24 @@ Mặc định 05 chỉ đo en↔X vì tập test OPUS chỉ có cặp qua tiến
 - Release gồm `tiny-translate-<bản>.zip` cho từng bản dùng được, `-nocache` dự phòng cho fp32/int8, và `export_report.json`. Bảng so sánh nằm ở tab Summary và `RELEASE.md`.
 - Workflow 08 Benchmark có ô `only` để chọn bản cần đo (vd `fp32,int8,int4`).
 
+## 09 Cleanup runs: dọn lịch sử workflow
+Xoá các lượt chạy cũ (kèm artifact) để trang Actions gọn lại. Ô `keep` = số lượt mới nhất giữ lại cho **mỗi** workflow (mặc định 3), `older_than_days` = chỉ xoá lượt cũ hơn X ngày (0 = bỏ qua tuổi). Mặc định `dry_run` đang **bật** (chỉ liệt kê): xem log đúng ý rồi chạy lại và bỏ tick để xoá thật. Chỉ xoá lượt đã kết thúc, nên không ảnh hưởng lượt train đang chạy; Releases (`data-*`, `model-ckpt`, `model-v*`) không bị động tới.
+
+## 10 Auto — tự động hoàn toàn
+Chọn **một con số duy nhất**: tổng số phút của đợt (90 / 120 / 320 / 360). Máy tự làm hết, mỗi đợt gồm 7 bước (thời gian KHÔNG cố định, tính theo số đo thực tế ở các đợt trước):
+
+| # | Bước | Máy tự quyết |
+|---|---|---|
+| 1 | Gemini | luân phiên `gemini-3.5-flash` ↔ `flash-lite`; model nào hết quota ngày thì loại, hết cả hai thì **dừng ngay và nhường thời gian cho huấn luyện**; ghi nhớ giờ reset (0h giờ Thái Bình Dương = 15h GMT+7 mùa đông) và **tự dùng lại** khi qua giờ đó (kể cả giữa một đợt dài) |
+| 2 | Clean | chỉ chạy khi có đủ dữ liệu Gemini mới; luôn giữ tokenizer cũ (`--reuse-spm`) |
+| 3 | Huấn luyện | không có số step cố định: chạy tới giờ phần đuôi bắt đầu; tự chỉnh ngôn ngữ ưu tiên và tỉ lệ en→X; khi bão hoà thì đợt sau tự hạ dần learning rate (cooldown) |
+| 4 | Benchmark điện thoại yếu / trung bình / mạnh | bản **đầy đủ fp32 bằng PyTorch, không ONNX**; điểm liên tục 0-100 (độ trễ + RAM), khác cách đạt/không đạt của 08 |
+| 5 | Tinh chỉnh | chọn phương án (fp16 / int8 / int8 theo kênh / int4) cân bằng **kích thước – tốc độ – chất lượng** |
+| 6 | Test | 200 văn bản do Gemini sinh × 15 ngôn ngữ, hai chiều (en→X, X→en, khứ hồi); bộ test được lưu để các đợt so sánh được với nhau |
+| 7 | Báo cáo PDF | biểu đồ so sánh với các lần huấn luyện trước (loss, chrF, từng ngôn ngữ, thời gian, Gemini, điện thoại, Pareto, cổng xuất ONNX) |
+
+Giữa bước 6 và 7: **chỉ khi chất lượng "xuất sắc" và cân bằng kích thước/tốc độ đạt** thì mới thật sự chạy xuất ONNX và tạo release `model-v…`; lý do được ghi trong báo cáo. Nếu bão hoà ở mức "tốt" (đã thử cooldown) thì xuất bản tốt nhất hiện có.
+
+**Điều kiện:** phải chạy **01 Collect data** rồi **02 Clean dataset** một lần đầu (workflow tự dừng với thông báo rõ nếu thiếu — áp dụng cả khi người khác fork và huấn luyện trên máy của họ). Cần secret `GEMINI_API_KEY` để dùng bước 1 và 6 đầy đủ (thiếu thì tự bỏ Gemini). Báo cáo PDF nằm ở release `auto-state` (`report-latest.pdf`) và trong Artifacts của lần chạy.
+
+Mọi ngưỡng (chất lượng "tốt/xuất sắc", ngân sách ms/RAM/dung lượng, hệ số máy yếu…) nằm ở `config/config.yml` → `auto:`; đó là **giá trị khởi đầu**, hãy xem báo cáo của 1-2 đợt đầu rồi chỉnh.

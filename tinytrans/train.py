@@ -122,6 +122,10 @@ def main():
     ap.add_argument("--config", default="config/config.yml")
     ap.add_argument("--max-minutes", type=float, default=320)
     ap.add_argument("--total-steps", type=int, default=None, help="ghi đè train.total_steps trong config")
+    ap.add_argument("--skip-checks", action="store_true", help="bỏ kiểm tra dữ liệu đầu lượt (pipeline tự động chạy nhiều lát liên tiếp)")
+    ap.add_argument("--no-final-eval", action="store_true", help="không chạy mini-eval cuối lượt (dành cho các lát giữa chừng)")
+    ap.add_argument("--lr-decay-minutes", type=float, default=0.0,
+                    help="cooldown: nhân learning rate với hệ số giảm tuyến tính 1 -> 0.03 trong số phút này (pipeline tự động dùng khi bão hoà)")
     a = ap.parse_args()
     cfg = load_config(a.config)
     tc, mc = cfg["train"], cfg["model"]
@@ -163,17 +167,18 @@ def main():
         log.write(json.dumps(rec, ensure_ascii=False) + "\n"); log.flush()
 
     # ---- kiểm tra 1-3 (tokenizer / từ vựng / nhãn) — rẻ, chạy đầu mỗi lượt
-    try:
-        rep = data_report(a.data, sp, tags)
-        warns = data_warnings(rep)
-        for w in warns:
-            print("[CẢNH BÁO dữ liệu]", w)
-        json.dump(rep, open(f"{a.ckpt}/data_checks.json", "w", encoding="utf-8"), ensure_ascii=False, indent=1, default=float)
-        append_summary(f"### Kiểm tra dữ liệu (đầu lượt, step {step})\n" + render_data_report(rep) +
-                       ("\n\n" + "\n".join(f"- ⚠️ {w}" for w in warns) if warns else ""))
-        jlog({"step": step, "data_checks": {"warnings": warns}}, echo=False)
-    except Exception as e:  # không để kiểm tra làm hỏng việc train
-        print("[warn] kiểm tra dữ liệu lỗi:", repr(e))
+    if not a.skip_checks:
+        try:
+            rep = data_report(a.data, sp, tags)
+            warns = data_warnings(rep)
+            for w in warns:
+                print("[CẢNH BÁO dữ liệu]", w)
+            json.dump(rep, open(f"{a.ckpt}/data_checks.json", "w", encoding="utf-8"), ensure_ascii=False, indent=1, default=float)
+            append_summary(f"### Kiểm tra dữ liệu (đầu lượt, step {step})\n" + render_data_report(rep) +
+                           ("\n\n" + "\n".join(f"- ⚠️ {w}" for w in warns) if warns else ""))
+            jlog({"step": step, "data_checks": {"warnings": warns}}, echo=False)
+        except Exception as e:  # không để kiểm tra làm hỏng việc train
+            print("[warn] kiểm tra dữ liệu lỗi:", repr(e))
 
     def save():
         tmp = path + ".tmp"
@@ -241,6 +246,8 @@ def main():
     eval_every, last_eval = tc.get("eval_every", 2000), -1
     while step < tc["total_steps"] and time.time() < t_end:
         lr = tc["peak_lr"] * min((step + 1) / tc["warmup"], (tc["warmup"] / (step + 1)) ** 0.5)
+        if a.lr_decay_minutes > 0:
+            lr *= max(0.03, 1.0 - (time.time() - t0) / (a.lr_decay_minutes * 60.0))
         for g in opt.param_groups:
             g["lr"] = lr
         for _ in range(tc["accum_steps"]):
@@ -291,7 +298,7 @@ def main():
     if step >= tc["total_steps"]:
         open(f"{a.ckpt}/DONE", "w").write(str(step))
     print(f"Kết thúc lượt: step={step}")
-    if tests and tc.get("eval_at_end", True) and step != last_eval:
+    if tests and tc.get("eval_at_end", True) and step != last_eval and not a.no_final_eval:
         run_eval("cuối lượt")
 
 

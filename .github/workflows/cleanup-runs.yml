@@ -1,0 +1,63 @@
+name: 09 Cleanup runs
+# Dọn lịch sử chạy workflow (và artifact đi kèm). KHÔNG đụng tới Releases (data-*, model-ckpt, model-v*) nên dữ liệu và checkpoint an toàn.
+on:
+  workflow_dispatch:
+    inputs:
+      keep:
+        description: "Giữ lại N lượt chạy mới nhất của MỖI workflow"
+        default: "3"
+      older_than_days:
+        description: "Chỉ xoá lượt cũ hơn X ngày (0 = không xét tuổi)"
+        default: "0"
+      dry_run:
+        description: "Chạy thử: chỉ liệt kê, KHÔNG xoá (bỏ tick để xoá thật)"
+        type: boolean
+        default: true
+permissions:
+  actions: write
+  contents: read
+concurrency:
+  group: cleanup-runs
+  cancel-in-progress: false
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Xoá các lượt chạy cũ
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          KEEP: ${{ inputs.keep }}
+          DAYS: ${{ inputs.older_than_days }}
+          DRY: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          [[ "$KEEP" =~ ^[0-9]+$ ]] || { echo "keep phải là số nguyên"; exit 1; }
+          [[ "$DAYS" =~ ^[0-9]+$ ]] || { echo "older_than_days phải là số nguyên"; exit 1; }
+          if [ "$DAYS" -gt 0 ]; then CUTOFF="$(date -u -d "$DAYS days ago" +%Y-%m-%dT%H:%M:%SZ)"; else CUTOFF="9999-12-31T00:00:00Z"; fi
+          echo "Giữ $KEEP lượt mới nhất mỗi workflow; chỉ xoá lượt tạo trước $CUTOFF; dry_run=$DRY"
+
+          # Chỉ lấy lượt ĐÃ KẾT THÚC (completed) => không bao giờ xoá lượt đang chạy / đang xếp hàng (kể cả lượt train đang tự nối, và chính lượt dọn này)
+          gh api --paginate "repos/$REPO/actions/runs?per_page=100&status=completed" \
+            | jq -s -r --argjson keep "$KEEP" --arg cutoff "$CUTOFF" '
+                [.[].workflow_runs[]]
+                | group_by(.workflow_id)
+                | map(sort_by(.created_at) | reverse | .[$keep:])
+                | flatten
+                | map(select(.created_at < $cutoff))
+                | .[] | [.id, .name, .created_at] | @tsv' > to_delete.tsv
+
+          total=$(wc -l < to_delete.tsv)
+          echo "Có $total lượt sẽ bị xoá:"
+          cut -f2 to_delete.tsv | sort | uniq -c | sort -rn || true
+
+          if [ "$DRY" = "true" ]; then
+            echo "DRY RUN: chưa xoá gì. Chạy lại và bỏ tick dry_run để xoá thật."
+            exit 0
+          fi
+          n=0
+          while IFS=$'\t' read -r id name created; do
+            if gh api -X DELETE "repos/$REPO/actions/runs/$id" --silent 2>/dev/null; then n=$((n+1)); else echo "bỏ qua $id ($name)"; fi
+          done < to_delete.tsv
+          echo "Đã xoá $n/$total lượt."

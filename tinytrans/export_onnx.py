@@ -70,6 +70,10 @@ class DecStep(nn.Module):
 
 
 def _export(mod, args, path, ins, outs, dyn, opset):
+    # QUAN TRỌNG: wrapper (Enc/Dec/...) mới tạo mặc định ở chế độ train. torch.onnx.export lưu rồi KHÔI PHỤC chế độ này
+    # sau khi xuất -> gọi train(True) đệ quy lên model dùng chung => bật lại dropout, làm logit tham chiếu PyTorch bị nhiễu
+    # (hiện ra thành "ONNX lệch 37%" dù ONNX đúng). Đặt eval() cho wrapper để khỏi bị bật lại.
+    mod.eval()
     try:
         torch.onnx.export(mod, args, path, input_names=ins, output_names=outs, dynamic_axes=dyn,
                           opset_version=opset, dynamo=False)
@@ -319,6 +323,8 @@ def main():
         if per.get(r["b_lang"], 0) < 3:
             per[r["b_lang"]] = per.get(r["b_lang"], 0) + 1
             sents.append((r["a"], r["b_lang"]))
+    model.eval()  # phòng hờ: bảo đảm tắt dropout trước khi lấy logit tham chiếu
+    assert not model.training and all(not m.training for m in model.modules()), "model vẫn ở chế độ train"
     refs = torch_refs(model, sp, tags, ml, sents)
     chrf = CHRF()
     report = {"version": a.version, "step": ck["step"], "n_check": len(refs), "kv_built": "kv" in kinds,

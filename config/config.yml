@@ -74,3 +74,47 @@ bench:
     - {name: weak,     label: "Yếu (cỡ Helio G / Snapdragon 4xx-6xx)",         threads: 2, slowdown: 3.0}
     - {name: mid,      label: "Tầm trung (cỡ Snapdragon 7xx / Dimensity 7xxx)", threads: 4, slowdown: 1.6}
     - {name: flagship, label: "Flagship (cỡ Snapdragon 8 / Dimensity 9xxx)",    threads: 4, slowdown: 0.8}
+
+# ============ TỰ ĐỘNG HOÀN TOÀN (workflow 10) ============
+# Máy tự quyết: chia thời gian, khi nào hết Gemini, khi nào clean, huấn luyện bao lâu, khi nào xuất ONNX. Chỉ cần chọn tổng số phút.
+# CÁC NGƯỠNG BÊN DƯỚI LÀ GIÁ TRỊ KHỞI ĐẦU DO TÁC GIẢ ĐẶT, chưa đo trên model thật của bạn: sau 1-2 đợt xem báo cáo PDF rồi chỉnh cho hợp.
+auto:
+  gemini:
+    models: [gemini-3.5-flash, gemini-3.5-flash-lite]   # tự luân phiên, không cần chọn
+    reset_tz: America/Los_Angeles        # quota ngày reset 0h giờ Thái Bình Dương = 15h GMT+7 (mùa đông; mùa hè lệch 1 giờ)
+    max_share: 0.30                      # trần % thời gian rảnh dành cho Gemini (hết quota sớm thì phần còn lại chảy sang huấn luyện)
+    min_rows_to_reclean: 800             # đủ ngần này dòng Gemini mới chưa dữ liệu mới (bước 02) đáng để chạy lại
+    resume_min_remaining_min: 45         # sau giờ reset, còn ít nhất ngần này phút mới quay lại Gemini giữa đợt
+    burst_min: 20                        # một lượt Gemini giữa đợt tối đa ngần này phút
+  train:
+    slice_min: 60                        # huấn luyện theo lát để có chỗ kiểm tra Gemini đã reset chưa
+    min_slice_min: 8
+  eval:
+    opus_n_per_dir: 50                   # số câu OPUS giữ riêng mỗi hướng (30 hướng)
+    n_texts: 200                         # số văn bản Gemini sinh ra để test 15 ngôn ngữ hai chiều
+  decide:
+    plateau_min_steps: 6000              # bão hoà = các đợt gần nhất (cộng lại >= ngần này step) không cải thiện điểm Q quá plateau_eps
+    plateau_eps: 0.5
+    max_chain_rounds: 30                 # chặn an toàn khi tự nối đợt
+  gate:                                  # ngưỡng xuất ONNX
+    good:      {opus_chrf: 42, ref_chrf: 48, roundtrip_chrf: 50, worst_ratio: 0.55, loop_rate: 0.05, script_ok: 0.95}
+    excellent: {opus_chrf: 50, ref_chrf: 58, roundtrip_chrf: 60, worst_ratio: 0.70, loop_rate: 0.02, script_ok: 0.98}
+    balance:   {size_budget_mb: 45, max_drop: 1.0, budget_ms_weak: 2500, budget_ms_mid: 1500}
+  # bước 4: điện thoại giả định, chạy BẢN ĐẦY ĐỦ fp32 bằng PyTorch (không ONNX); điểm liên tục, khác cách đạt/không đạt của benchmark int8
+  phone_full:
+    weights: {weak: 0.4, mid: 0.4, flagship: 0.2}
+    profiles:
+      weak:     {fp32_penalty: 1.6,  budget_ms: 2500, ram_budget_mb: 250, ram_overhead: 2.0}
+      mid:      {fp32_penalty: 1.25, budget_ms: 1500, ram_budget_mb: 450, ram_overhead: 2.0}
+      flagship: {fp32_penalty: 1.0,  budget_ms: 900,  ram_budget_mb: 800, ram_overhead: 2.0}
+  # bước 5: cân bằng kích thước / hiệu suất / chất lượng
+  tune:
+    candidates: [fp16, int8pc, int8, int4]
+    n_per_dir: 16
+    drop_penalty: 8                      # mỗi 1 điểm chrF mất đi trừ 8 điểm chất lượng
+    max_drop: 1.0                        # phương án mất quá ngần này chrF bị loại
+    min_agree: 88                        # chrF của phương án so với đầu ra fp32 phải >= ngần này
+    size_budget_mb: 40
+    weights: {quality: 0.45, speed: 0.30, size: 0.25}
+    # tỉ lệ tốc độ so với fp32 (KV-cache, đo trên runner ở lần export đầu của dự án); tự cập nhật bằng số đo thật sau mỗi lần xuất ONNX
+    speed_prior: {fp32: 1.0, fp16: 1.3, int8: 0.34, int8pc: 0.44, int4: 0.55}

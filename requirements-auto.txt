@@ -1,0 +1,4 @@
+# cần thêm cho workflow 10 Auto (cài sau requirements.txt)
+matplotlib>=3.8
+playwright>=1.45
+onnx-ir>=0.1.0
