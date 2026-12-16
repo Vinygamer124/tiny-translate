@@ -13,9 +13,9 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
-STAGE_COLORS = {"gemini": "#8e6bbf", "clean": "#c9a227", "train": "#2f6fb0", "phone_bench": "#3a9d78", "tune": "#d1803b",
+STAGE_COLORS = {"review": "#b0566f", "gemini": "#8e6bbf", "clean": "#c9a227", "train": "#2f6fb0", "phone_bench": "#3a9d78", "tune": "#d1803b",
                 "eval200": "#c0504d", "export": "#6d6d6d", "report": "#9aa5b1", "eval_set": "#b58be0"}
-STAGE_NAMES = {"gemini": "1 Gemini", "clean": "2 Clean", "train": "3 Huấn luyện", "phone_bench": "4 Benchmark ĐT", "tune": "5 Tinh chỉnh",
+STAGE_NAMES = {"review": "Chấm lại 07", "gemini": "1 Gemini", "clean": "2 Clean", "train": "3 Huấn luyện", "phone_bench": "4 Benchmark ĐT", "tune": "5 Tinh chỉnh",
                "eval200": "6 Test 200 văn bản", "export": "xuất ONNX", "report": "7 Báo cáo", "eval_set": "sinh bộ test"}
 
 
@@ -54,7 +54,7 @@ def chart_time(rec, history):
     fig, ax = plt.subplots(figsize=(8, 0.55 * len(rs) + 1.4))
     for y, r in enumerate(rs):
         left = 0
-        for s in ("eval_set", "gemini", "clean", "train", "phone_bench", "tune", "eval200", "export", "report"):
+        for s in ("eval_set", "review", "gemini", "clean", "train", "phone_bench", "tune", "eval200", "export", "report"):
             v = (r.get("actual_min") or {}).get(s, 0)
             if v:
                 ax.barh(y, v, left=left, color=STAGE_COLORS[s], label=STAGE_NAMES[s] if y == len(rs) - 1 or s not in ax.get_legend_handles_labels()[1] else None)

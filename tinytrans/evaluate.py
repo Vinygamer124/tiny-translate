@@ -55,6 +55,8 @@ def load_cross_tests(synth_dir, langs, n):
     Lưu ý: đáp án do Gemini dịch (không phải người dịch), và số dòng giữ riêng chỉ ~1% tổng số dòng Gemini."""
     merged = {}
     for p in sorted(glob.glob(f"{synth_dir}/*.jsonl*")):
+        if os.path.basename(p).startswith("fix-"):  # bản sửa đã nằm trong train, không dùng làm đề test
+            continue
         op = gzip.open if p.endswith(".gz") else open
         with op(p, "rt", encoding="utf-8") as f:
             for line in f:

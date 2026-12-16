@@ -35,10 +35,17 @@ on:
         description: Vẽ ảnh PNG (bỏ chọn nếu chỉ cần xem kết quả ở tab Summary — chạy nhanh hơn)
         type: boolean
         default: true
+      review:
+        description: "Gemini chấm + sửa: off = không; review = chỉ xem; save = lưu bản sửa để train; save_and_clean = lưu rồi chạy luôn 02 Clean"
+        type: choice
+        options: [off, review, save, save_and_clean]
+        default: save
 permissions:
-  contents: read
+  contents: write
+  actions: write
 env:
   GH_TOKEN: ${{ github.token }}
+  GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
   PYTHONUNBUFFERED: "1"   # hiện log ngay, không bị đệm
 jobs:
   translate:
@@ -74,11 +81,34 @@ jobs:
         run: |
           EXTRA=""
           [ "${{ inputs.png }}" = "true" ] || EXTRA="--no-png"
+          STAMP="$(date -u +%Y%m%d-%H%M%S)-${{ github.run_id }}"
+          case "${{ inputs.review }}" in
+            review) EXTRA="$EXTRA --review" ;;
+            save|save_and_clean) EXTRA="$EXTRA --review --save-fix fix-$STAMP --save-queue queue-$STAMP" ;;
+          esac
           python -m tinytrans.translate_file --input "${{ inputs.file }}" --text "$TEXT" \
             --src-lang ${{ inputs.src_lang }} --tgt-lang ${{ inputs.tgt_lang }} \
             --source ${{ inputs.source }} --variant ${{ inputs.variant }} \
             --rows-per-page ${{ inputs.rows_per_page }} --out translations $EXTRA
           ls -la translations
+      - name: Lưu hàng đợi (release review-queue) + bản sửa (release data-synth)
+        id: save
+        if: ${{ startsWith(inputs.review, 'save') }}
+        run: |
+          source scripts/release.sh
+          shopt -s nullglob
+          QUEUE=(translations/queue-*.jsonl.gz)
+          if [ ${#QUEUE[@]} -gt 0 ]; then rel_push review-queue "${QUEUE[@]}"; fi
+          FILES=(translations/fix-*.jsonl.gz)
+          if [ ${#FILES[@]} -gt 0 ]; then
+            rel_push data-synth "${FILES[@]}"
+            echo "saved=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Không có câu nào cần sửa"
+          fi
+      - name: Chạy 02 Clean dataset
+        if: ${{ inputs.review == 'save_and_clean' && steps.save.outputs.saved == 'true' }}
+        run: gh workflow run clean-dataset.yml
       - uses: actions/upload-artifact@v4
         with:
           name: translations

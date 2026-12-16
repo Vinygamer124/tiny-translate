@@ -62,8 +62,11 @@ def raw_pairs(raw, split):
                 yield "en", x, r["en"], r["x"]
 
 
-def synth_rows(d):
+def synth_rows(d, fix=False):
+    """fix=False: dữ liệu bước 03; fix=True: bản sửa từ workflow 07 (file fix-*)."""
     for p in sorted(glob.glob(f"{d}/*.jsonl*")):
+        if os.path.basename(p).startswith("fix-") != fix:
+            continue
         op = gzip.open if p.endswith(".gz") else open
         with op(p, "rt", encoding="utf-8") as f:
             for line in f:
@@ -184,8 +187,14 @@ def main():
     # 3) train
     train = collect(raw_pairs(a.raw, "train"), c, seen, held)
     train += collect(synth_pairs(s_train_rows, cfg["data"]["synthetic_cross_pairs_per_row"], rng), c, seen, held)
+    # bản sửa từ workflow 07: luôn vào train (không vào valid), lặp lại để không bị chìm giữa dữ liệu lớn.
+    # Sửa cùng một câu nhiều lần thì lấy bản mới nhất (tên file có mốc thời gian).
+    latest = {(r.get("en", ""), *sorted(k for k in r if k != "en")): r for r in synth_rows(a.synth, fix=True)}
+    fixes = collect(synth_pairs(latest.values(), cfg["data"]["synthetic_cross_pairs_per_row"], rng), c, set(), held)
+    train += fixes * cfg["data"].get("fix_repeat", 1)
     rng.shuffle(train)
-    print(f"train={len(train)} valid={len(valid)} test={len(test_cut)} synth_rows={len(rows)}")
+    print(f"bản sửa: {len(latest)} dòng -> {len(fixes)} cặp x{cfg['data'].get('fix_repeat', 1)}")
+    print(f"train={len(train)} valid={len(valid)} test={len(test_cut)} synth_rows={len(rows) + len(latest)}")
     if not train:
         raise SystemExit("Không có dữ liệu train — chạy 01 Collect data trước.")
 
@@ -204,8 +213,9 @@ def main():
     per_lang = Counter()
     for la, lb, _, _ in train:
         per_lang[lb if la == "en" else la] += 1
-    json.dump({"train": kt, "valid": kv, "test": len(test_cut), "synthetic_rows": len(rows),
-               "train_pairs_per_lang": dict(per_lang)},
+    json.dump({"train": kt, "valid": kv, "test": len(test_cut), "synthetic_rows": len(rows) + sum(1 for _ in synth_rows(a.synth, fix=True)),
+               "train_pairs_per_lang": dict(per_lang),
+               "fix_files": sorted(os.path.basename(p) for p in glob.glob(f"{a.synth}/fix-*"))},
               open(f"{a.out}/stats.json", "w"), indent=2, ensure_ascii=False)
     print("train.npz:", kt, "valid.npz:", kv)
 

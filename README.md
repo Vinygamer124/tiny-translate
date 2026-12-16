@@ -132,3 +132,11 @@ Giữa bước 6 và 7: **chỉ khi chất lượng "xuất sắc" và cân bằ
 **Điều kiện:** phải chạy **01 Collect data** rồi **02 Clean dataset** một lần đầu (workflow tự dừng với thông báo rõ nếu thiếu — áp dụng cả khi người khác fork và huấn luyện trên máy của họ). Cần secret `GEMINI_API_KEY` để dùng bước 1 và 6 đầy đủ (thiếu thì tự bỏ Gemini). Báo cáo PDF nằm ở release `auto-state` (`report-latest.pdf`) và trong Artifacts của lần chạy.
 
 Mọi ngưỡng (chất lượng "tốt/xuất sắc", ngân sách ms/RAM/dung lượng, hệ số máy yếu…) nằm ở `config/config.yml` → `auto:`; đó là **giá trị khởi đầu**, hãy xem báo cáo của 1-2 đợt đầu rồi chỉnh.
+
+## 07: Gemini chấm, sửa và đưa vào huấn luyện
+Ô `review` của workflow 07: `off` · `review` (chỉ xem) · `save` (mặc định, lưu bản sửa) · `save_and_clean` (lưu rồi chạy 02). Cần secret `GEMINI_API_KEY`.
+- Mỗi bản dịch được kiểm tra bằng luật (rỗng, lặp token, sai hệ chữ, chép nguyên) rồi Gemini chấm 1-5. Điểm ≤ `review.fix_max_score` thì lấy bản sửa + câu biến thể.
+- Bản sửa lưu thành `fix-*.jsonl.gz` trong release `data-synth`; bước 02 luôn đưa vào train và lặp `data.fix_repeat` lần.
+- Sau đó chạy 04 để train tiếp (nếu đã đủ `total_steps` thì nhập số lớn hơn). Pipeline 10 tự chạy lại 02 khi thấy file `fix-*` chưa đưa vào train.
+- **Vòng tự động:** `save` / `save_and_clean` còn đẩy câu đã dịch vào release `review-queue`. Mỗi đợt của 10 Auto dịch lại tối đa `review.auto_max_items` câu bằng checkpoint hiện tại, Gemini chấm, câu còn kém được sửa, rồi clean và train tiếp. Muốn bỏ hàng đợi thì xoá release `review-queue`.
+- **Đánh giá công bằng:** câu đã đưa vào train thì model có thể học thuộc. Giữ một file test riêng chạy với `review = review`, đừng bao giờ `save`.

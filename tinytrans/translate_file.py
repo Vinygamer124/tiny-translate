@@ -129,7 +129,9 @@ def run_onnx(items, a):
 def page_html(rows, start, title, meta, errors, show_ref):
     esc = html.escape
     head = "<tr><th>#</th><th>Hướng</th><th>Câu nguồn</th><th>Bản dịch của model</th>" + \
-           ("<th>Tham chiếu</th>" if show_ref else "") + "</tr>"
+           ("<th>Tham chiếu</th>" if show_ref else "")
+    show_rev = any("flags" in it for it in rows)
+    head += ("<th>Gemini chấm / sửa</th>" if show_rev else "") + "</tr>"
     body = []
     for k, it in enumerate(rows, start):
         sl, tl = HTML_LANG.get(it["src"], it["src"]), HTML_LANG.get(it["tgt"], it["tgt"])
@@ -138,7 +140,9 @@ def page_html(rows, start, title, meta, errors, show_ref):
             f'<td class="d"><span class="b">{it["src"]} → {it["tgt"]}</span><br><small>{esc(NAMES[it["src"]])} → {esc(NAMES[it["tgt"]])}</small></td>'
             f'<td lang="{sl}" dir="auto">{esc(it["text"])}</td>'
             f'<td class="o" lang="{tl}" dir="auto">{esc(it.get("out", ""))}</td>'
-            + (f'<td class="f" lang="{tl}" dir="auto">{esc(it["ref"])}</td>' if show_ref else "") + "</tr>")
+            + (f'<td class="f" lang="{tl}" dir="auto">{esc(it["ref"])}</td>' if show_ref else "")
+            + (f'<td class="f" dir="auto"><small>{it.get("score", "?")}/5 {esc(", ".join(it.get("flags", [])))}</small>'
+               f'<br>{esc(it.get("fix", ""))}</td>' if show_rev else "") + "</tr>")
     errs = "".join(f'<div class="err">{esc(e)}</div>' for e in errors)
     return (f'<!doctype html><html><head><meta charset="utf-8"><style>{CSS}</style></head><body>'
             f'<h1>{esc(title)}</h1><div class="meta">{esc(meta)}</div>{errs}<table>{head}{"".join(body)}</table></body></html>')
@@ -170,6 +174,9 @@ def main():
     ap.add_argument("--text", default="", help="văn bản nhập tay (bỏ qua --input); nhiều câu ngăn cách bằng |")
     ap.add_argument("--src-lang", default="en")
     ap.add_argument("--tgt-lang", default="vi", help="mã ngôn ngữ đích hoặc 'all'")
+    ap.add_argument("--review", action="store_true", help="Gemini chấm và sửa bản dịch")
+    ap.add_argument("--save-fix", default="", help="tên file dữ liệu sửa (không đuôi), vd fix-20261216; trống = không ghi")
+    ap.add_argument("--save-queue", default="", help="tên file hàng đợi cho pipeline 10, vd queue-20261216; trống = không ghi")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     if a.text.strip():
@@ -184,6 +191,12 @@ def main():
         raise SystemExit("Không có cặp dịch hợp lệ trong file.")
     ms, desc = (run_checkpoint if a.source == "checkpoint" else run_onnx)(items, a)
     write_summary(items, f"{desc} · {len(items)} bản dịch")
+    if a.save_queue:
+        from .review import save_queue
+        save_queue(items, f"{a.out}/{a.save_queue}.jsonl.gz")
+    if a.review:
+        from .review import run as run_review
+        run_review(items, a.out, a.save_fix)
     show_ref = any(it["ref"] for it in items)
     meta = f"{desc} · {len(items)} câu · trung bình {ms:.0f} ms/câu · nguồn: {label}"
     chunks = [items[i:i + a.rows_per_page] for i in range(0, len(items), a.rows_per_page)]

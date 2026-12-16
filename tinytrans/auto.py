@@ -149,6 +149,12 @@ class Auto:
             return 0
 
     def clean_needed(self):
+        try:
+            done = set(json.load(open("data/clean/stats.json")).get("fix_files", []))
+        except Exception:
+            done = set()
+        if os.path.isdir("data/synth") and any(p.startswith("fix-") and p not in done for p in os.listdir("data/synth")):
+            return True     # có bản sửa chưa đưa vào train: clean ngay, không chờ đủ min_rows_to_reclean
         return self.synth_total() - self.cleaned_rows() >= self.ac["gemini"]["min_rows_to_reclean"]
 
     def make_plan(self):
@@ -244,6 +250,47 @@ class Auto:
             return
         with self.stage("gemini"):
             self.run_gemini(until, "a")
+
+    # ------------------------------------------------------------ Chấm lại hàng đợi của workflow 07
+    def stage_review(self):
+        rc = self.cfg["review"]
+        rv = self.rec.setdefault("review", {})
+        if not (self.gemini_ok and os.path.exists("ckpt/last.pt") and RS.exists("review-queue")):
+            rv["skipped"] = "thiếu Gemini / checkpoint / release review-queue"
+            return
+        with self.stage("review"):
+            from types import SimpleNamespace
+            from . import review as RV
+            from .translate_file import run_checkpoint
+            RS.pull("review-queue", "data/queue", required=True)
+            queue = RV.load_queue("data/queue")
+            state_f = f"{STATE_DIR}/review_state.json"
+            state = json.load(open(state_f, encoding="utf-8")) if os.path.exists(state_f) else {}
+            items = RV.select_queue(queue, state, rc["auto_max_items"])
+            if not items:
+                rv["skipped"] = "hàng đợi trống"
+                return
+            run_checkpoint(items, SimpleNamespace(ckpt="ckpt/last.pt", data="data/clean"))
+            exhausted = []
+            RV.review(items, models=self.gem_models, exhausted=exhausted)
+            for m in exhausted:
+                AS.mark_exhausted(self.state, m, tz_name=self.ac["gemini"]["reset_tz"])
+            self.gem_models = [m for m in self.gem_models if m not in exhausted]
+            if not self.gem_models:
+                self.gemini_ok, self.gemini_blocked = False, True
+            RV.update_queue_state(items, state, self.round, rc["max_fix_rounds"], rc["fix_max_score"])
+            rows = RV.training_rows(items)
+            if rows:
+                out = f"data/synth/fix-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}-{self.run_id}.jsonl.gz"
+                with gzip.open(out, "wt", encoding="utf-8") as f:
+                    f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
+                if not RS.push("data-synth", [out]):
+                    raise RuntimeError("đẩy bản sửa lên data-synth thất bại")
+            json.dump(state, open(state_f, "w", encoding="utf-8"), ensure_ascii=False)
+            scores = [x["score"] for x in items if "score" in x]
+            rv.update(queue=len(queue), checked=len(scores), avg_score=round(sum(scores) / len(scores), 2) if scores else None,
+                      passed_total=sum(1 for x in queue if (state.get(RV.item_key(x)) or {}).get("passed")), new_rows=len(rows))
+            self.log(f"Chấm lại: {rv}")
 
     # ------------------------------------------------------------ Clean
     def run_clean(self, until_ts):
@@ -530,7 +577,7 @@ class Auto:
         rec["will_continue"] = will_continue
         AS.append_history(HIST_F, rec)
         AS.save_state(st, STATE_F)
-        files = [STATE_F, HIST_F] + ([ESET_F] if os.path.exists(ESET_F) else [])
+        files = [STATE_F, HIST_F] + [f for f in (ESET_F, f"{STATE_DIR}/review_state.json") if os.path.exists(f)]
         rp = getattr(self, "report_path", None)
         if rp and os.path.exists(rp):
             latest = f"{OUT}/report-latest.pdf"
@@ -551,6 +598,8 @@ class Auto:
              f"- chrF OPUS {m.get('opus_chrf')} · tham chiếu Gemini {m.get('ref_chrf')} · khứ hồi {m.get('roundtrip_chrf')}",
              f"- Gemini +{r['gemini'].get('rows', 0)} dòng ({r['gemini'].get('stop', r['gemini'].get('skipped_reason', '-'))})" +
              (f" · dùng lại được từ {r['gemini']['reset_gmt7']}" if r["gemini"].get("reset_gmt7") else ""),
+             "- Chấm lại câu workflow 07: " + (f"{r['review']['checked']} câu · điểm TB {r['review']['avg_score']}/5 · đạt {r['review']['passed_total']}/{r['review']['queue']} · +{r['review']['new_rows']} dòng sửa"
+                                                if (r.get("review") or {}).get("checked") is not None else str((r.get("review") or {}).get("skipped", "-"))),
              "- Thời gian thực tế (phút): " + ", ".join(f"{k} {v}" for k, v in r["actual_min"].items()),
              "- Trạng thái: " + ", ".join(f"{k}={v}" for k, v in r["stage_status"].items() if v != "ok") if any(v != "ok" for v in r["stage_status"].values()) else "- Mọi bước chạy ổn",
              f"- Đợt kế: **{'tự nối' if will_continue else 'dừng'}**"]
@@ -564,6 +613,7 @@ class Auto:
             self.setup()
             self.make_plan()
             self.stage_eval_set()
+            self.stage_review()      # trước Gemini sinh dữ liệu, vì bước đó có thể dùng hết quota ngày
             self.stage_gemini()
             self.stage_clean()
             try:

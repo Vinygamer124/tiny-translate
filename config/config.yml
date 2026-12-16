@@ -4,6 +4,7 @@ data:
   max_pairs_per_lang: 300000            # CPU không "tiêu" nổi nhiều hơn
   eval_per_direction: 200
   synthetic_cross_pairs_per_row: 2      # số cặp X<->Y (không qua en) lấy từ mỗi dòng Gemini
+  fix_repeat: 8                         # bản sửa từ workflow 07 được lặp lại N lần trong tập train
 
 clean:
   min_chars: 2
@@ -49,6 +50,16 @@ train:
   eval_at_end: true
   save_every_min: 20
   seed: 1
+
+# ============ GEMINI chấm + sửa bản dịch (workflow 07) ============
+review:
+  models: [gemini-3.5-flash, gemini-3.5-flash-lite]   # hết quota model đầu thì sang model sau
+  per_request: 20
+  max_items: 600          # trần số bản dịch được chấm mỗi lượt
+  fix_max_score: 3        # điểm <= ngần này thì lấy bản sửa làm dữ liệu train
+  variants: 3             # số câu biến thể sinh thêm cho mỗi câu kém
+  auto_max_items: 200     # pipeline 10: số câu trong hàng đợi được chấm lại mỗi đợt (20 câu = 1 request)
+  max_fix_rounds: 3       # một câu chỉ được sinh thêm dữ liệu sửa tối đa ngần này lần
 
 # ============ GEMINI (generate-data) ============
 generate:
