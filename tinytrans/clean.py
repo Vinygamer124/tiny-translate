@@ -32,18 +32,57 @@ def norm(t):
     return re.sub(r"\s+", " ", t).strip()
 
 
+WORD = re.compile(r"[^\W\d_]{4,}")
+LATIN_TOK = re.compile(r"[#@]?[A-Za-z][A-Za-z0-9_]*")
+NONLATIN = {"ja", "ko", "zh", "th", "hi", "ar", "ru"}
+
+
+def strip_names(text, src):
+    """Bỏ khỏi câu đích (chữ không-Latin) các token Latin HỢP LỆ: tên riêng/thương hiệu/viết tắt/hashtag/@mention/từ mượn
+    như TV, TikTok, iPhone, #fyp, USB. Hợp lệ = ngắn (<=3 chữ), có chữ số, có chữ HOA (không phải chỉ chữ đầu câu), hoặc bắt đầu bằng # @.
+    Từ thường viết thường dài >= 4 chữ (simple, silence, laugh) KHÔNG được bỏ -> vẫn tính là lẫn từ Anh."""
+    src_l = src.lower()
+    def keep(m):
+        t = m.group(0)
+        core = t.lstrip("#@")
+        if t[0] in "#@" or len(core) <= 3 or any(ch.isdigit() for ch in core):
+            return " "
+        if any(ch.isupper() for ch in core) and (m.start() > 0 or core.lower() in src_l):
+            return " "
+        return t
+    return LATIN_TOK.sub(keep, text)
+
+
+def leaks_english(en_text, x_text, lx, c):
+    """Bản dịch Latin còn dính nguyên từ tiếng Anh thường (vd 'me hace laugh'): >= leak_min_words từ viết thường dài >= 4
+    trùng với câu Anh và chiếm >= leak_ratio số từ dài của câu đích. Tên riêng (viết hoa: Netflix, Spotify) không tính."""
+    if lx in NONLATIN or lx == "en" or not c.get("leak_min_words"):
+        return False
+    xw = WORD.findall(x_text)
+    if not xw:
+        return False
+    ew = {w for w in WORD.findall(en_text) if w == w.lower()}
+    shared = sum(1 for w in xw if w == w.lower() and w in ew)
+    return shared >= c["leak_min_words"] and shared / len(xw) >= c.get("leak_ratio", 0.5)
+
+
 def ok(a, la, b, lb, c):
     if PUNCT.sub("", a.lower()) == PUNCT.sub("", b.lower()):  # chép nguyên văn
         return False
-    for t, l in ((a, la), (b, lb)):
+    for t, l, o in ((a, la, b), (b, lb, a)):
         if not (c["min_chars"] <= len(t) <= c["max_chars"]):
             return False
         if URL.search(t):
             return False
         if sum(ch.isdigit() for ch in t) > 0.5 * len(t):
             return False
-        if script_ratio(t, l) < c["min_script_ratio"]:
+        need = c.get("min_script_ratio_nonlatin", c["min_script_ratio"]) if l in NONLATIN else c["min_script_ratio"]
+        if script_ratio(strip_names(t, o) if l in NONLATIN else t, l) < need:
             return False
+    if la == "en" and leaks_english(a, b, lb, c):
+        return False
+    if lb == "en" and leaks_english(b, a, la, c):
+        return False
     lo, hi = (0.12, 6.0) if (la in WIDE or lb in WIDE) else (0.4, 2.5)
     return lo <= len(a) / len(b) <= hi
 

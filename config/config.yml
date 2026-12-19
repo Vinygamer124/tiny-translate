@@ -9,7 +9,10 @@ data:
 clean:
   min_chars: 2
   max_chars: 300
-  min_script_ratio: 0.6                 # tỉ lệ chữ cái đúng hệ chữ của ngôn ngữ
+  min_script_ratio: 0.6                 # tỉ lệ chữ cái đúng hệ chữ (ngôn ngữ chữ Latin)
+  min_script_ratio_nonlatin: 0.9        # ja/ko/zh/th/hi/ar/ru: 0.6 cũ cho lọt câu lẫn từ Anh ("आप सबसे simple पलों") -> model học theo
+  leak_min_words: 2                     # câu đích chữ Latin dính >= ngần này từ Anh nguyên văn...
+  leak_ratio: 0.5                       # ...và chiếm >= tỉ lệ này số từ dài thì bị loại (0 = tắt bộ lọc)
 
 tokenizer:
   vocab_size: 32000                     # dùng chung cho 16 ngôn ngữ
