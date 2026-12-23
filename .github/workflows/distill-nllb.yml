@@ -1,0 +1,43 @@
+name: 03b Distill from NLLB-200
+on:
+  workflow_dispatch:
+    inputs:
+      max_minutes:
+        description: Phút dịch tối đa
+        default: "300"
+      max_rows:
+        description: Số câu EN tối đa (nên thử 500 trước)
+        default: "500"
+permissions:
+  contents: write
+env:
+  GH_TOKEN: ${{ github.token }}
+  PYTHONUNBUFFERED: "1"
+jobs:
+  distill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11", cache: pip }
+      - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install -r requirements.txt ctranslate2 "transformers<5"
+      - name: Tải dữ liệu
+        run: |
+          source scripts/release.sh
+          rel_pull data-raw data/raw --pattern '*.train*'
+          rel_pull data-synth data/synth
+      - name: Đổi NLLB sang CTranslate2 int8
+        run: ct2-transformers-converter --model facebook/nllb-200-distilled-600M --output_dir nllb-ct2 --quantization int8
+      - name: Dịch
+        run: |
+          mkdir -p out
+          python -m tinytrans.distill_nllb --out out/nllb-${{ github.run_id }}.jsonl.gz \
+            --max-minutes ${{ inputs.max_minutes }} --max-rows ${{ inputs.max_rows }}
+      - name: Đẩy lên data-synth
+        if: always()
+        run: |
+          source scripts/release.sh
+          f=out/nllb-${{ github.run_id }}.jsonl.gz
+          if [ -s "$f" ]; then rel_push data-synth "$f"; fi

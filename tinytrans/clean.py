@@ -231,6 +231,10 @@ def main():
     latest = {(r.get("en", ""), *sorted(k for k in r if k != "en")): r for r in synth_rows(a.synth, fix=True)}
     fixes = collect(synth_pairs(latest.values(), cfg["data"]["synthetic_cross_pairs_per_row"], rng), c, set(), held)
     train += fixes * cfg["data"].get("fix_repeat", 1)
+    # dữ liệu chưng cất NLLB (file nllb-*): lặp thêm để không bị chìm giữa OPUS
+    nllb = [r for p in sorted(glob.glob(f"{a.synth}/nllb-*.jsonl.gz")) for r in read_gz(p) if not is_valid(r)]
+    extra = collect(synth_pairs(nllb, cfg["data"]["synthetic_cross_pairs_per_row"], rng), c, set(), held)
+    train += extra * (cfg["data"].get("nllb_repeat", 4) - 1)
     rng.shuffle(train)
     print(f"bản sửa: {len(latest)} dòng -> {len(fixes)} cặp x{cfg['data'].get('fix_repeat', 1)}")
     print(f"train={len(train)} valid={len(valid)} test={len(test_cut)} synth_rows={len(rows) + len(latest)}")
