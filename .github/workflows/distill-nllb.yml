@@ -6,10 +6,16 @@ on:
         description: Phút dịch tối đa
         default: "300"
       max_rows:
-        description: Số câu EN tối đa (nên thử 500 trước)
-        default: "500"
+        description: Số câu EN tối đa mỗi lượt
+        default: "20000"
+      target:
+        description: Tổng số câu cần đạt (tự chạy tiếp đến khi đủ)
+        default: "40000"
 permissions:
   contents: write
+  actions: write
+concurrency:
+  group: distill-nllb
 env:
   GH_TOKEN: ${{ github.token }}
   PYTHONUNBUFFERED: "1"
@@ -41,3 +47,13 @@ jobs:
           source scripts/release.sh
           f=out/nllb-${{ github.run_id }}.jsonl.gz
           if [ -s "$f" ]; then rel_push data-synth "$f"; fi
+      - name: Chạy tiếp nếu chưa đủ chỉ tiêu
+        run: |
+          new=out/nllb-${{ github.run_id }}.jsonl.gz
+          added=$(zcat "$new" | wc -l)
+          total=$(python -c 'import glob; from tinytrans.distill_nllb import done_set; print(len(done_set("data/synth") | done_set("out")))')
+          echo "Đã có $total / ${{ inputs.target }} câu (lượt này +$added)" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$added" -gt 0 ] && [ "$total" -lt "${{ inputs.target }}" ]; then
+            gh workflow run distill-nllb.yml --ref "${{ github.ref_name }}" \
+              -f max_minutes="${{ inputs.max_minutes }}" -f max_rows="${{ inputs.max_rows }}" -f target="${{ inputs.target }}"
+          fi
