@@ -1,0 +1,218 @@
+name: Dọn artifact
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "artifacts = chỉ xoá artifact | runs = xoá cả lượt chạy có artifact"
+        type: choice
+        options: [artifacts, runs]
+        default: artifacts
+      older_than_days:
+        description: "Chỉ xoá artifact cũ hơn N ngày (0 = mọi tuổi)"
+        default: "7"
+      keep_latest:
+        description: "Giữ lại N bản mới nhất của mỗi tên artifact"
+        default: "1"
+      dry_run:
+        description: "Chạy thử: chỉ liệt kê, không xoá"
+        type: boolean
+        default: true
+      dedupe_releases:
+        description: "Xoá Release có file trùng hash (giữ bản mới nhất)"
+        type: boolean
+        default: false
+      delete_failed:
+        description: "Xoá lượt chạy bị lỗi hoặc bị huỷ (vẫn giữ các bản mới nhất)"
+        type: boolean
+        default: false
+      keep_failed:
+        description: "Giữ N lượt lỗi/huỷ mới nhất của mỗi workflow + nhánh"
+        default: "1"
+      delete_tags:
+        description: "Xoá luôn tag của Release trùng"
+        type: boolean
+        default: false
+  # Muốn tự dọn mỗi tuần thì bỏ dấu # ở 2 dòng dưới (sẽ xoá thật, dùng giá trị mặc định)
+  # schedule:
+  #   - cron: "0 3 * * 0"
+
+permissions:
+  actions: write
+  contents: write # để xoá Release và tag
+
+concurrency:
+  group: cleanup-artifacts
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Dọn dẹp
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          MODE: ${{ inputs.mode || 'artifacts' }}
+          DAYS: ${{ inputs.older_than_days || '7' }}
+          KEEP: ${{ inputs.keep_latest || '1' }}
+          DRY: ${{ github.event_name == 'schedule' && 'false' || inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          [[ "$DAYS" =~ ^[0-9]+$ && "$KEEP" =~ ^[0-9]+$ ]] || { echo "::error::N phải là số nguyên >= 0"; exit 1; }
+
+          gh api --paginate "repos/$REPO/actions/artifacts?per_page=100" --jq '.artifacts[]' > all.ndjson
+
+          # Đánh dấu artifact nào được xoá (giữ N bản mới nhất theo từng tên, còn hạn)
+          jq -s --argjson days "$DAYS" --argjson keep "$KEEP" '
+            (now - $days * 86400) as $cut
+            | group_by(.name)
+            | map(
+                (map(select(.expired | not)) | sort_by(.created_at) | reverse | .[:$keep] | map(.id)) as $kept
+                | map(. + {del: ((.id as $i | $kept | index($i) | not)
+                                 and (.created_at | fromdateiso8601) <= $cut)})
+              )
+            | add // []' all.ndjson > marked.json
+
+          fail=0
+          remove() { # $1 = đường dẫn API, $2 = mô tả
+            if [ "$DRY" = "true" ]; then echo "[thử] $2"; return; fi
+            if gh api -X DELETE "$1" --silent; then echo "Đã xoá $2"; else echo "::warning::Lỗi khi xoá $2"; fail=1; fi
+          }
+
+          if [ "$MODE" = "artifacts" ]; then
+            jq -r '.[] | select(.del and (.expired | not))
+              | [.id, .size_in_bytes, .name, .created_at] | @tsv' marked.json > todo.tsv
+            while IFS=$'\t' read -r id size name date; do
+              remove "repos/$REPO/actions/artifacts/$id" "artifact $name ($((size / 1048576)) MB, $date)"
+            done < todo.tsv
+            total=$(awk -F'\t' '{s+=$2} END {printf "%.1f", s/1048576}' todo.tsv)
+          else
+            # Chỉ xoá lượt chạy khi TẤT CẢ artifact của nó đều được phép xoá
+            jq -r 'group_by(.workflow_run.id)[]
+              | select(.[0].workflow_run.id != null and all(.del))
+              | [.[0].workflow_run.id, (map(select(.expired | not).size_in_bytes) | add // 0)] | @tsv' marked.json > todo.tsv
+            : > done.tsv
+            while IFS=$'\t' read -r run size; do
+              status=$(gh api "repos/$REPO/actions/runs/$run" --jq .status) || continue
+              [ "$status" = "completed" ] || continue
+              remove "repos/$REPO/actions/runs/$run" "lượt chạy #$run ($((size / 1048576)) MB)"
+              echo -e "$run\t$size" >> done.tsv
+            done < todo.tsv
+            mv done.tsv todo.tsv
+            total=$(awk -F'\t' '{s+=$2} END {printf "%.1f", s/1048576}' todo.tsv)
+          fi
+
+          echo "### Dọn artifact: $(wc -l < todo.tsv) mục, ${total} MB (mode=$MODE, chạy thử=$DRY)" >> "$GITHUB_STEP_SUMMARY"
+          exit $fail
+
+      - name: Xoá Release trùng hash
+        if: ${{ !cancelled() && inputs.dedupe_releases }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          DRY: ${{ inputs.dry_run }}
+          TAGS: ${{ inputs.delete_tags }}
+        shell: python
+        run: |
+          import hashlib, json, os, subprocess, sys, urllib.parse
+
+          repo, dry = os.environ["REPO"], os.environ["DRY"] != "false"
+
+          def gh(*args):
+              return subprocess.run(["gh", "api", *args], check=True, capture_output=True).stdout
+
+          def digest(a):
+              if a.get("digest"):
+                  return a["digest"]
+              # Asset cũ không có sẵn digest: tải về để tính
+              data = gh("-H", "Accept: application/octet-stream", f"repos/{repo}/releases/assets/{a['id']}")
+              return "sha256:" + hashlib.sha256(data).hexdigest()
+
+          out = gh("--paginate", f"repos/{repo}/releases?per_page=100", "--jq", ".[]")
+          releases = [json.loads(line) for line in out.splitlines() if line.strip()]
+          releases.sort(key=lambda r: r["created_at"] if not r["published_at"] else r["published_at"], reverse=True)
+
+          seen, count, size, fail = {}, 0, 0, 0
+          for r in releases:
+              assets = r["assets"]
+              # Bỏ qua bản nháp, Release không có file hoặc file đang tải dở
+              if r["draft"] or not assets or any(a["state"] != "uploaded" for a in assets):
+                  continue
+              # Trùng = toàn bộ file giống nhau; beta và bản chính thức xét riêng
+              key = (r["prerelease"], tuple(sorted(digest(a) for a in assets)))
+              if key not in seen:
+                  seen[key] = r["tag_name"]
+                  continue
+              mb = sum(a["size"] for a in assets) / 1048576
+              info = f"{r['tag_name']} ({mb:.1f} MB), trùng với {seen[key]}"
+              if dry:
+                  print("[thử]", info)
+              else:
+                  try:
+                      gh("-X", "DELETE", f"repos/{repo}/releases/{r['id']}")
+                      if os.environ["TAGS"] == "true":
+                          gh("-X", "DELETE", f"repos/{repo}/git/refs/tags/{urllib.parse.quote(r['tag_name'])}")
+                      print("Đã xoá", info)
+                  except subprocess.CalledProcessError as e:
+                      print(f"::warning::Lỗi khi xoá {info}: {e.stderr.decode()}")
+                      fail = 1
+                      continue
+              count += 1
+              size += mb
+
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write(f"### Release trùng: {count} bản, {size:.1f} MB (chạy thử={str(dry).lower()})\n")
+          sys.exit(fail)
+
+      - name: Xoá lượt chạy lỗi hoặc bị huỷ
+        if: ${{ !cancelled() && inputs.delete_failed }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          DRY: ${{ inputs.dry_run }}
+          KEEP: ${{ inputs.keep_failed }}
+        shell: python
+        run: |
+          import os, subprocess, sys
+
+          repo, dry = os.environ["REPO"], os.environ["DRY"] != "false"
+          keep = int(os.environ["KEEP"])
+
+          def gh(*args):
+              return subprocess.run(["gh", "api", *args], check=True, capture_output=True, text=True).stdout
+
+          # Lấy hết danh sách trước rồi mới xoá, để phân trang không bị lệch
+          runs = []
+          for status in ("failure", "cancelled", "timed_out", "startup_failure"):
+              out = gh("--paginate", f"repos/{repo}/actions/runs?status={status}&per_page=100",
+                       "--jq", ".workflow_runs[] | [.id, .created_at, .conclusion, .name, .run_number, .workflow_id, .head_branch] | @tsv")
+              runs += [line.split("\t") for line in out.splitlines() if line]
+
+          # Mới nhất trước; đếm riêng theo workflow, nhánh và kết quả,
+          # nên một lượt bị huỷ không đẩy mất log của lượt lỗi
+          runs.sort(key=lambda r: (r[1], int(r[0])), reverse=True)
+          seen, count, fail = {}, 0, 0
+          for run_id, created, result, name, number, workflow, branch in runs:
+              key = (workflow, branch, result)
+              seen[key] = seen.get(key, 0) + 1
+              if seen[key] <= keep:
+                  print(f"[giữ] {name} #{number} ({result}, {branch})")
+                  continue
+              info = f"{name} #{number} ({result}, {created[:10]})"
+              if dry:
+                  print("[thử]", info)
+              else:
+                  try:
+                      gh("-X", "DELETE", f"repos/{repo}/actions/runs/{run_id}")
+                      print("Đã xoá", info)
+                  except subprocess.CalledProcessError as e:
+                      # 404: lượt này đã bị bước trước xoá
+                      if "404" not in e.stderr:
+                          print(f"::warning::Lỗi khi xoá {info}: {e.stderr}")
+                          fail = 1
+                      continue
+              count += 1
+
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write(f"### Lượt chạy lỗi/huỷ: {count} mục (chạy thử={str(dry).lower()})\n")
+          sys.exit(fail)
